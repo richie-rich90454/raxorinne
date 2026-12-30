@@ -22,7 +22,7 @@ Install Playwright Chromium once with `pnpm exec playwright install chromium` be
 
 ## Changes
 
-- Keep gameplay logic in the existing script group that owns it.
+- Keep gameplay logic in the script group that owns it. Add a module for a cohesive subsystem when it has clear ownership, then update the ordered Vite entry and its tests.
 - Avoid new runtime dependencies. The built game must stay self-contained in `dist/index.html`.
 - Preserve `switchtide.1.*` storage reads when changing saved-data keys.
 - Describe user-visible changes and include steps to verify them.

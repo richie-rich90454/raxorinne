@@ -1,0 +1,25 @@
+# Defect register
+
+This register tracks defects found during the engineering recovery and the evidence needed to close them. Status reflects the code and checks on this branch; human review is still open for several mechanics.
+
+| ID     | Priority | Defect                                                                          | Status and evidence                                                                                                                                                                                                                 |
+| ------ | -------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PHY-01 | P1       | Vehicle force and collision behavior did not share a complete wheel/body state. | Addressed in `src/physics.ts`; the player and AI call the same vehicle step and contact solvers. Simulation regression covers bounded tire force and a high-speed impact.                                                           |
+| PHY-02 | P1       | Reverse was not a proper gear and braking transition.                           | Addressed with signed gear torque, pending gear changes, V toggle, reverse camera, and reverse lights. Simulation and production-browser checks cover stopping, reverse motion, and recovery.                                       |
+| PHY-03 | P1       | Braking, cornering, surface grip, and tire load were not coupled.               | Addressed with per-wheel friction limits and combined-slip scaling. Tire temperature and wear remain out of scope.                                                                                                                  |
+| PHY-04 | P1       | Suspension state did not represent four independent wheels.                     | Four spring-damper states, finite travel, bump-stop load, and body attitude are present. The suspension is a simplified sprung-mass approximation.                                                                                  |
+| COL-01 | P1       | Contacts lacked mass, inertia, contact point, and tangential impulse response.  | Oriented-box SAT contacts now transfer linear and angular impulse with friction. Head-on, rear-end, side, glancing, and barrier cases pass; simultaneous-contact and wet/off-road cases remain.                                     |
+| COL-02 | P1       | High-speed overlap and repeated contact needed bounded correction.              | Fixed 120 Hz stepping and bounded positional correction are in place. No swept CCD or warm-started iterative solver is implemented.                                                                                                 |
+| DMG-01 | P1       | Impact severity did not feed mechanical state or repair.                        | Contact energy and impact region update damage; checks confirm severity scaling and reduced engine and brake response. Recovery resets the vehicle and reduces damage. Cosmetic damage is a scratch overlay, not panel deformation. |
+| AI-01  | P1       | Opponents could avoid the shared physical simulation.                           | AI now steers and brakes through `stepVehiclePhysics`, then receives the same vehicle and barrier contacts. No teleport or position correction to a route is used.                                                                  |
+| AI-02  | P2       | Opponents needed context for traffic, damage, and getting stuck.                | Lane selection, speed following, contact flags, damage-adjusted pace, reverse, and recovery timing are present. Blocking and defensive conduct remain simple.                                                                       |
+| VIS-01 | P2       | Visual wheels and body attitude could disagree with the simulation.             | Wheel pose, spin, roll, pitch, and reverse lights read the simulation state. No crash mesh deformation is implemented.                                                                                                              |
+| ENV-01 | P2       | Road material and barrier dimensions could diverge between systems.             | Shared profile values are used by road surface queries and road visuals. Barriers have collision response; scenery does not.                                                                                                        |
+
+## Open work
+
+- Test rear-quarter, parallel, and simultaneous contacts with different car masses.
+- Test barrier contacts at multiple speeds and on wet or off-road approaches.
+- Inspect suspension and damage visuals while driving, not only in isolated state checks.
+- Measure frame time and memory on a low-end device and a desktop GPU.
+- Decide whether a lightweight scenery collision set would improve play enough to justify its cost.

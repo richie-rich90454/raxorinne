@@ -27,6 +27,8 @@ it('ships a self-contained branded HTML page with only permitted sidecars', () =
   );
   expect(sitemap).toContain('<loc>https://richie-rich90454.github.io/raxorinne/</loc>');
   expect(packageJson.license).toBe('AGPL-3.0-only');
+  expect(packageJson.description.length).toBe(350);
+  expect(packageJson.keywords).toHaveLength(20);
   expect(screenshot.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   expect(screenshot.readUInt32BE(16)).toBe(1200);
   expect(screenshot.readUInt32BE(20)).toBe(630);

@@ -9,7 +9,7 @@
 
 ## Repository listing
 
-The GitHub About description uses the full 350-character allowance and names the game's modes, controls, TypeScript, WebGL 2, audio, and self-contained build. Keep its claims aligned with the README and deployed game. The repository has 20 relevant topics covering browser racing, procedural generation, WebGL, controls, Vite, and GitHub Pages.
+The GitHub About description should use the 350-character allowance and match the 350-character `package.json` description. The release test checks its length. The repository's 20 topics are `3d-game`, `arcade-racing`, `browser-game`, `driving-game`, `game-development`, `gamepad`, `github-pages`, `html5-game`, `indie-game`, `open-source-game`, `procedural-generation`, `racing-game`, `single-file`, `time-trial`, `touch-controls`, `typescript`, `vite`, `web-audio`, `webgl`, and `webgl2`. Keep their claims aligned with the README and deployed game.
 
 The README social image is `docs/assets/raxorinne-home.png`, a 1200 × 630 production browser capture under 1 MB. Refresh it after a major visual change and verify that the raw GitHub image URL remains available to social preview crawlers.
 

@@ -1,7 +1,7 @@
 {
   "name": "raxorinne",
   "version": "1.0.0",
-  "description": "Raxorinne is a self-contained 3D arcade racing game for the browser. Race procedural courses in Sprint, Time Trial, Drift, and Endless modes; tune three cars, chase local ghosts, and drive with keyboard, touch, or gamepad controls. Built with strict TypeScript, custom WebGL 2 rendering, synthesized audio, and a single-file HTML build. Play offline.",
+  "description": "Raxorinne is a 3D browser racer you can play offline. Race procedural courses in Sprint, Time Trial, Drift, or Endless mode. Tune your three cars, race AI that uses the same physics, master reverse, and chase your own replay ghosts. Drive with keyboard, touch, or gamepad. Built with TypeScript, Vite, custom WebGL 2 rendering, and synthesized audio.",
   "keywords": [
     "browser-game",
     "racing-game",
