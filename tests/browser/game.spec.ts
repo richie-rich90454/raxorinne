@@ -4,8 +4,8 @@ test('loads the Raxorinne home screen and starts a race', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
-  await page.goto('/');
   await page.setViewportSize({ width: 1200, height: 630 });
+  await page.goto('/');
   await expect(page).toHaveTitle('Raxorinne — 3D Arcade Racing');
   await expect(page.getByRole('button', { name: /start race/i })).toBeVisible();
   await expect(page.locator('#error')).toBeHidden();
