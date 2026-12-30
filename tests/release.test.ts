@@ -9,10 +9,17 @@ it('ships a self-contained branded HTML page with only permitted sidecars', () =
 
   const html = readFileSync(resolve(dist, 'index.html'), 'utf8');
   const robots = readFileSync(resolve(dist, 'robots.txt'), 'utf8');
+  const screenshot = readFileSync(resolve(process.cwd(), 'docs/assets/raxorinne-home.png'));
 
   expect(html).toContain('<title>Raxorinne — 3D Arcade Racing</title>');
   expect(html).toContain('name="description"');
   expect(html).toContain('property="og:title"');
+  expect(html).toContain('property="og:image"');
+  expect(html).toContain('name="twitter:card" content="summary_large_image"');
+  expect(screenshot.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  expect(screenshot.readUInt32BE(16)).toBe(1200);
+  expect(screenshot.readUInt32BE(20)).toBe(630);
+  expect(screenshot.byteLength).toBeLessThan(1_000_000);
   expect(html).toContain('id="world"');
   expect(html).toContain('RAXORINNE');
   expect(html).toContain('--acid:');

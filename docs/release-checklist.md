@@ -18,18 +18,18 @@ Suggested topics:
 
 ## Hosting and social preview
 
-The project has no production URL yet. Once hosting is chosen:
+The project has no production game URL yet. The production browser capture at `docs/assets/raxorinne-home.png` is 1200 × 630 and under 1 MB. Open Graph and Twitter metadata point to that public repository image.
+
+Once hosting is chosen:
 
 1. Add the canonical URL and sitemap entry using the final HTTPS URL.
-2. Capture an actual game screen from the production build.
-3. Create a 1280 × 640 social preview from that capture and keep it under 1 MB.
-4. Add the public image URL to Open Graph metadata.
-5. Submit the sitemap to search tools after the page is reachable.
+2. Confirm the current capture still matches the hosted build; refresh it after visual changes.
+3. Submit the sitemap to search tools after the page is reachable.
 
 ## Before a release
 
 - Run `pnpm check` and `pnpm test:browser` against the production build.
 - Confirm the release artifact contains only `index.html` and permitted SEO sidecars.
-- Set the GitHub repository description and topics above.
-- Enable private vulnerability reporting after the repository is created.
+- Verify the GitHub repository description and topics above.
+- Confirm private vulnerability reporting stays enabled.
 - Add a license only after the rights holder chooses the intended terms.
