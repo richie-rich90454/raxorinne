@@ -27,7 +27,12 @@ Install Playwright Chromium once with `pnpm exec playwright install chromium` be
 - Preserve `switchtide.1.*` storage reads when changing saved-data keys.
 - Describe user-visible changes and include steps to verify them.
 - Do not add generated output, browser recordings, or personal data to commits.
+- Keep the built game self-contained and update its release checks when changing permitted output files or public metadata.
 
 ## Pull requests
 
 Keep each pull request focused. Include test results and call out any change in controls, saved data, rendering, or browser requirements.
+
+## License
+
+Contributions are distributed under the project license, the GNU Affero General Public License v3.0 only. See [LICENSE](LICENSE).

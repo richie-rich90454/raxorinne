@@ -1,18 +1,25 @@
 name: Feature request
-description: Suggest a focused improvement to Raxorinne
-labels: [enhancement]
+description: Suggest a gameplay, accessibility, or project improvement.
+title: '[Feature]: '
 body:
   - type: textarea
     id: problem
     attributes:
-      label: What would this improve?
-      description: Describe the problem or use case.
+      label: What would you like to improve?
+      description: Explain the problem or opportunity this change would address.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed change
-      description: Explain the change and how it should work.
+      label: What do you propose?
+      description: Describe the behavior or change you have in mind.
     validations:
       required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context
+      description: Add examples, mockups, or relevant device details if useful.
+    validations:
+      required: false

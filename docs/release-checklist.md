@@ -1,35 +1,24 @@
 # Release checklist
 
+## Automated deployment
+
+- [ ] Push to `main` only after the CI workflow passes type, lint, format, simulation, release artifact, and Playwright browser checks.
+- [ ] Confirm the Pages deployment job completes in the `github-pages` environment.
+- [ ] Open [the live game](https://richie-rich90454.github.io/raxorinne/) and confirm the game starts and its main assets load.
+- [ ] Confirm the canonical URL, social preview, [`robots.txt`](https://richie-rich90454.github.io/raxorinne/robots.txt), and [`sitemap.xml`](https://richie-rich90454.github.io/raxorinne/sitemap.xml) resolve on the deployed site.
+
 ## Repository listing
 
-Suggested GitHub description:
+The GitHub About description uses the full 350-character allowance and names the game's modes, controls, TypeScript, WebGL 2, audio, and self-contained build. Keep its claims aligned with the README and deployed game. The repository has 20 relevant topics covering browser racing, procedural generation, WebGL, controls, Vite, and GitHub Pages.
 
-> A self-contained 3D arcade racing game for the browser, with procedural courses, four event modes, gamepad support, and synthesized audio.
+The README social image is `docs/assets/raxorinne-home.png`, a 1200 × 630 production browser capture under 1 MB. Refresh it after a major visual change and verify that the raw GitHub image URL remains available to social preview crawlers.
 
-Suggested topics:
+## Before tagging a release
 
-- `browser-game`
-- `racing-game`
-- `typescript`
-- `vite`
-- `webgl`
-- `procedural-generation`
-- `web-audio`
+- [ ] Run `pnpm check` and `pnpm test:browser` against the production build.
+- [ ] Confirm the artifact contains only `index.html`, `robots.txt`, and `sitemap.xml`.
+- [ ] Update `CHANGELOG.md` with user-visible changes.
+- [ ] Confirm private vulnerability reporting stays enabled.
+- [ ] Create and push the release tag after the `main` deployment is healthy.
 
-## Hosting and social preview
-
-The project has no production game URL yet. The production browser capture at `docs/assets/raxorinne-home.png` is 1200 × 630 and under 1 MB. Open Graph and Twitter metadata point to that public repository image.
-
-Once hosting is chosen:
-
-1. Add the canonical URL and sitemap entry using the final HTTPS URL.
-2. Confirm the current capture still matches the hosted build; refresh it after visual changes.
-3. Submit the sitemap to search tools after the page is reachable.
-
-## Before a release
-
-- Run `pnpm check` and `pnpm test:browser` against the production build.
-- Confirm the release artifact contains only `index.html` and permitted SEO sidecars.
-- Verify the GitHub repository description and topics above.
-- Confirm private vulnerability reporting stays enabled.
-- Add a license only after the rights holder chooses the intended terms.
+The project is licensed under AGPL-3.0-only; the full terms are in [LICENSE](../LICENSE).

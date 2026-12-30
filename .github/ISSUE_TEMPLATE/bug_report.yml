@@ -1,24 +1,35 @@
 name: Bug report
-description: Report a problem with Raxorinne
-labels: [bug]
+description: Report a reproducible problem with the game.
+title: '[Bug]: '
 body:
-  - type: textarea
-    id: expected
+  - type: markdown
     attributes:
-      label: What did you expect?
-      description: Describe the behavior you expected.
+      value: For security vulnerabilities, use [GitHub Security Advisories](https://github.com/richie-rich90454/raxorinne/security/advisories/new) instead.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen.
     validations:
       required: true
   - type: textarea
-    id: actual
+    id: reproduce
     attributes:
-      label: What happened?
-      description: Include the event mode and steps to reproduce the problem.
+      label: Steps to reproduce
+      placeholder: 1. Open a mode…
     validations:
       required: true
   - type: input
     id: browser
     attributes:
       label: Browser and version
+      placeholder: Firefox 142 on Windows 11
     validations:
       required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional details
+      description: Include screenshots or console errors if they help explain the issue. Remove personal data first.
+    validations:
+      required: false

@@ -4,6 +4,7 @@ Changes are recorded here as they become part of a verified release.
 
 ## Unreleased
 
-- Began the Raxorinne rebrand and preserved the existing game as the migration baseline.
-- Migrated application source toward strict TypeScript and Vite.
-- Added checks for the self-contained production artifact.
+- Added GitHub Pages deployment after CI and browser smoke checks pass.
+- Added canonical URLs, social metadata, `robots.txt`, and an XML sitemap for the live Pages site.
+- Licensed the source under AGPL-3.0-only.
+- Updated repository discovery metadata, project documentation, and release artifact checks.

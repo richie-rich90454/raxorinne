@@ -8,4 +8,4 @@ The game's runtime art and audio are generated in the application; it has no ext
 - Engine and event audio are synthesized by `src/controls.ts`.
 - The interface mark and icons are inline SVG markup in `src/ui.ts`; the favicon reuses the same mark as an embedded data URL.
 
-No duplicate or unused runtime assets were found. There are no significant source-asset renames. The built `dist/index.html` embeds the application, CSS, and favicon; `dist/robots.txt` is the only current sidecar.
+No duplicate or unused runtime assets were found. There are no significant source-asset renames. The built `dist/index.html` embeds the application, CSS, and favicon. The `robots.txt` and `sitemap.xml` sidecars identify the GitHub Pages URL for crawlers.

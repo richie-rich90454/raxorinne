@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://richie-rich90454.github.io/raxorinne/sitemap.xml

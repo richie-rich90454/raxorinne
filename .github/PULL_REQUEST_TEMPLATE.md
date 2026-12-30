@@ -1,9 +1,13 @@
 ## What changed
 
-<!-- Describe the user-visible or maintenance change. -->
+<!-- Summarize the user-visible change and why it is useful. -->
 
 ## Verification
 
 - [ ] `pnpm check`
 - [ ] `pnpm test:browser`
-- [ ] I checked for changes to controls, saved data, and browser requirements.
+- [ ] I included reproduction steps or screenshots when they help review the change.
+
+## Notes
+
+<!-- Call out changes to controls, saved data, rendering, browser requirements, or public metadata. -->
