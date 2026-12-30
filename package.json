@@ -1,0 +1,48 @@
+{
+  "name": "raxorinne",
+  "version": "1.0.0",
+  "description": "A self-contained 3D browser racer with procedural courses, four event modes, gamepad support, and synthesized audio.",
+  "keywords": [
+    "browser-game",
+    "racing-game",
+    "typescript",
+    "vite",
+    "webgl",
+    "procedural-generation",
+    "web-audio"
+  ],
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": "12.31.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:simulation": "node tests/run.cjs",
+    "test:unit": "pnpm run test:simulation",
+    "test:integration": "vitest run tests/release.test.ts",
+    "test:browser": "playwright test",
+    "test": "pnpm run test:unit && pnpm run build && pnpm run verify:dist && pnpm run test:integration",
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-eslint": "8.79.0",
+    "vite": "8.4.6",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "5.1.2"
+  }
+}
