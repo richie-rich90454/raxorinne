@@ -1,9 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('loads the Raxorinne home screen and starts a race', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-
+test('captures the Raxorinne home screen at social preview size', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 630 });
   await page.goto('/');
   await expect(page).toHaveTitle('Raxorinne — 3D Arcade Racing');
@@ -13,6 +10,16 @@ test('loads the Raxorinne home screen and starts a race', async ({ page }) => {
     path: test.info().outputPath('raxorinne-home.png'),
     fullPage: false,
   });
+});
+
+test('starts a race from the home screen', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await page.goto('/');
+  await expect(page).toHaveTitle('Raxorinne — 3D Arcade Racing');
+  await expect(page.getByRole('button', { name: /start race/i })).toBeVisible();
+  await expect(page.locator('#error')).toBeHidden();
 
   await page.getByRole('button', { name: /start race/i }).click();
   await expect(page.locator('body')).toHaveAttribute('data-scene', 'drive');
