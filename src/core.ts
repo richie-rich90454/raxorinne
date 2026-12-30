@@ -8,6 +8,35 @@ const damp = (a: number, b: number, rate: number, t: number): number =>
   mix(a, b, 1 - exp(-rate * t));
 const smooth = (t: number): number => ((t = clamp(t)), t * t * (3 - 2 * t));
 const wrap = (i: number, n: number): number => ((i % n) + n) % n;
+function createWheelState(normalLoad = 0, contact = false): WheelState {
+  return {
+    omega: 0,
+    rotation: 0,
+    suspension: 0,
+    suspensionVelocity: 0,
+    normalLoad,
+    slipRatio: 0,
+    slipAngle: 0,
+    forceLong: 0,
+    forceLat: 0,
+    contact,
+    surface: 'asphalt',
+  };
+}
+function createVehicleDamage(): VehicleDamage {
+  return {
+    body: 0,
+    front: 0,
+    rear: 0,
+    left: 0,
+    right: 0,
+    engine: 0,
+    steering: 0,
+    brakes: 0,
+    tires: [0, 0, 0, 0],
+    suspension: [0, 0, 0, 0],
+  };
+}
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const mul = (a: Vec3, v: number): Vec3 => [a[0] * v, a[1] * v, a[2] * v];
@@ -55,6 +84,26 @@ const cars: readonly [CarPreset, CarPreset, CarPreset] = [
     drift: 1,
     paint: 0xffae00,
     desc: 'Balanced mid-engine V8. Quick off the line and stable through long bends.',
+    mass: 1380,
+    wheelbase: 2.62,
+    track: 1.62,
+    bodyLength: 4.56,
+    bodyWidth: 2.18,
+    cgHeight: 0.52,
+    wheelRadius: 0.385,
+    yawInertia: 2180,
+    peakTorque: 520,
+    idleRpm: 850,
+    redline: 7800,
+    finalDrive: 3.55,
+    gearRatios: [3.18, 2.24, 1.68, 1.32, 1.05, 0.84],
+    drive: 'rwd',
+    steerAngle: 0.48,
+    brakeTorque: 690,
+    dragArea: 0.82,
+    downforceArea: 0.58,
+    springRate: 34_000,
+    damperRate: 4_200,
   },
   {
     name: 'Kestrel 90',
@@ -65,6 +114,26 @@ const cars: readonly [CarPreset, CarPreset, CarPreset] = [
     drift: 1.32,
     paint: 0xf23550,
     desc: 'Short wheelbase, fast turn-in and a lively rear axle. Built for linking slides.',
+    mass: 1280,
+    wheelbase: 2.47,
+    track: 1.58,
+    bodyLength: 4.34,
+    bodyWidth: 2.16,
+    cgHeight: 0.55,
+    wheelRadius: 0.385,
+    yawInertia: 1920,
+    peakTorque: 555,
+    idleRpm: 900,
+    redline: 8200,
+    finalDrive: 3.72,
+    gearRatios: [3.31, 2.29, 1.72, 1.36, 1.09, 0.88],
+    drive: 'rwd',
+    steerAngle: 0.51,
+    brakeTorque: 650,
+    dragArea: 0.76,
+    downforceArea: 0.45,
+    springRate: 31_000,
+    damperRate: 3_850,
   },
   {
     name: 'Arden LM',
@@ -75,6 +144,26 @@ const cars: readonly [CarPreset, CarPreset, CarPreset] = [
     drift: 0.84,
     paint: 0x16d8d3,
     desc: 'Long gearing and a low roofline. Carry speed through corners to make the most of the straights.',
+    mass: 1010,
+    wheelbase: 2.76,
+    track: 1.69,
+    bodyLength: 4.86,
+    bodyWidth: 2.16,
+    cgHeight: 0.44,
+    wheelRadius: 0.36,
+    yawInertia: 1580,
+    peakTorque: 545,
+    idleRpm: 870,
+    redline: 7600,
+    finalDrive: 3.48,
+    gearRatios: [3.05, 2.11, 1.59, 1.28, 1.02, 0.82],
+    drive: 'awd',
+    steerAngle: 0.46,
+    brakeTorque: 620,
+    dragArea: 0.72,
+    downforceArea: 0.94,
+    springRate: 28_000,
+    damperRate: 3_500,
   },
 ];
 const courses: readonly [CoursePreset, CoursePreset, CoursePreset] = [
@@ -117,6 +206,15 @@ const modes: readonly [GameMode, GameMode, GameMode, GameMode] = [
 ];
 const lights: readonly [string, string, string] = ['Daylight', 'Sunset', 'Midnight'];
 const lengths: readonly [number, number, number, number] = [2400, 4800, 9600, 19200];
+const trackProfile = {
+  asphaltEdge: 7.96,
+  curbCenter: 8.46,
+  curbHalfWidth: 0.29,
+  shoulderCenter: 8.9,
+  shoulderHalfWidth: 0.2,
+  shoulderEdge: 9.1,
+  barrier: 9.14,
+};
 const defaults: GameConfig = {
   car: 0,
   paint: cars.map((c) => c.paint),
@@ -138,6 +236,10 @@ const defaults: GameConfig = {
   difficulty: 1,
   manual: false,
   assist: 65,
+  abs: true,
+  traction: true,
+  stability: true,
+  damage: 35,
   sensitivity: 50,
   deadzone: 12,
   volume: 55,
@@ -212,6 +314,7 @@ function isGameConfigPatch(value: unknown): value is Partial<GameConfig> {
       case 'length':
       case 'difficulty':
       case 'assist':
+      case 'damage':
       case 'sensitivity':
       case 'deadzone':
       case 'volume':
@@ -236,6 +339,9 @@ function isGameConfigPatch(value: unknown): value is Partial<GameConfig> {
       case 'regions':
       case 'vibrate':
       case 'manual':
+      case 'abs':
+      case 'traction':
+      case 'stability':
       case 'sound':
       case 'rain':
       case 'auto':
@@ -349,6 +455,7 @@ function save(key: string, value: unknown): boolean {
 }
 // eslint-disable-next-line prefer-const -- the simulation test harness resets this global between cases.
 let cfg: GameConfig = Object.assign(fresh(), read('settings', {}));
+cfg.damage = clamp(cfg.damage, 0, 100);
 cfg.seed =
   String(cfg.seed)
     .toUpperCase()
@@ -389,6 +496,7 @@ class Road {
   altitude: number;
   sign: number;
   tour: boolean;
+  rain: boolean;
   r: () => number;
   phi: [number, number, number, number, number];
   end: number;
@@ -400,6 +508,7 @@ class Road {
     this.altitude = itemAt([0.38, 1, 1.26], o.terrain);
     this.sign = o.mirror ? -1 : 1;
     this.tour = o.regions && o.mode === 3;
+    this.rain = o.rain;
     this.r = random(this.seed);
     this.phi = [this.r() * TAU, this.r() * TAU, this.r() * TAU, this.r() * TAU, this.r() * TAU];
     this.end = o.mode === 3 ? Infinity : itemAt(lengths, o.length);
@@ -461,6 +570,81 @@ class Road {
         h + side[1] * d + u[1] * y,
         s + side[2] * d + u[2] * y,
       ],
+    };
+  }
+  surfaceAt(s: number, lateral: number): SurfaceProperties {
+    const distance = abs(lateral),
+      wet = this.rain ? 0.72 : 1,
+      roughnessNoise = roadNoise(s * 0.14, this.seed + 991),
+      curbStart = trackProfile.curbCenter - trackProfile.curbHalfWidth,
+      curbEnd = trackProfile.curbCenter + trackProfile.curbHalfWidth,
+      shoulderStart = trackProfile.shoulderCenter - trackProfile.shoulderHalfWidth,
+      curbBlend = smooth((distance - curbStart + 0.08) / 0.16),
+      shoulderBlend = smooth((distance - shoulderStart + 0.08) / 0.16),
+      offroadBlend = smooth((distance - trackProfile.shoulderEdge + 0.1) / 0.1),
+      curbRaw = curbBlend * (1 - smooth((distance - curbEnd + 0.08) / 0.16)),
+      shoulderRaw = shoulderBlend * (1 - offroadBlend),
+      offroadRaw = offroadBlend;
+    const region = this.region(s),
+      kind = itemAt(['sand', 'gravel', 'snow'] as const, region),
+      offroadFriction = itemAt([0.46, 0.58, 0.42] as const, region) * (this.rain ? 0.84 : 1),
+      offroadResistance = itemAt([0.072, 0.058, 0.082] as const, region),
+      asphaltRaw = max(0, 1 - curbRaw - shoulderRaw - offroadRaw),
+      weightSum = asphaltRaw + curbRaw + shoulderRaw + offroadRaw || 1,
+      asphaltWeight = asphaltRaw / weightSum,
+      curbWeight = curbRaw / weightSum,
+      shoulderWeight = shoulderRaw / weightSum,
+      offroadWeight = offroadRaw / weightSum,
+      friction =
+        1.08 * wet * asphaltWeight +
+        0.82 * wet * curbWeight +
+        0.66 * wet * shoulderWeight +
+        offroadFriction * offroadWeight,
+      rollingResistance =
+        0.012 * asphaltWeight +
+        0.026 * curbWeight +
+        0.047 * shoulderWeight +
+        offroadResistance * offroadWeight,
+      roughness =
+        0.008 * asphaltWeight + 0.075 * curbWeight + 0.045 * shoulderWeight + 0.19 * offroadWeight,
+      curbHeight = 0.022 * curbBlend * (1 - smooth((distance - curbEnd + 0.08) / 0.16)),
+      shoulderHeight = 0.015 * smooth((distance - curbEnd + 0.08) / 0.16) * (1 - offroadBlend),
+      transitionHeight =
+        curbHeight + shoulderHeight + roughnessNoise * 0.004 * (curbWeight + shoulderWeight);
+    if (distance < curbStart)
+      return {
+        kind: 'asphalt',
+        friction,
+        rollingResistance,
+        roughness,
+        height: transitionHeight,
+        supported: true,
+      };
+    if (distance < curbEnd)
+      return {
+        kind: 'curb',
+        friction,
+        rollingResistance,
+        roughness,
+        height: transitionHeight,
+        supported: true,
+      };
+    if (distance <= trackProfile.shoulderEdge)
+      return {
+        kind: 'shoulder',
+        friction,
+        rollingResistance,
+        roughness,
+        height: transitionHeight,
+        supported: true,
+      };
+    return {
+      kind,
+      friction: offroadFriction,
+      rollingResistance: offroadResistance,
+      roughness: 0.19,
+      height: roughnessNoise * 0.018 * smooth((distance - trackProfile.shoulderEdge) / 0.2),
+      supported: true,
     };
   }
   // Alternating gate colors reward either an immediate surge or stored energy.

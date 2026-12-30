@@ -15,6 +15,9 @@ const booleanConfigKeys: ReadonlySet<string> = new Set([
   'regions',
   'vibrate',
   'manual',
+  'abs',
+  'traction',
+  'stability',
   'sound',
   'rain',
   'auto',
@@ -34,6 +37,7 @@ const numericConfigKeys: ReadonlySet<string> = new Set([
   'length',
   'difficulty',
   'assist',
+  'damage',
   'sensitivity',
   'deadzone',
   'volume',
@@ -113,7 +117,7 @@ const vehicle = (): string =>
   '</span></div>' +
   tool('next', 'right', 'Next car') +
   '</div>';
-const formatSpeed = (m: number): number => round(m * (cfg.units ? 2.236936 : 3.6));
+const formatSpeed = (m: number): number => round(abs(m) * (cfg.units ? 2.236936 : 3.6));
 const unit = (): string => (cfg.units ? 'MPH' : 'KM/H');
 const kmLabel = (m: number): string =>
   cfg.units ? (m * 0.000621371).toFixed(2) + ' mi' : (m / 1000).toFixed(1) + ' km';
@@ -340,7 +344,8 @@ function garageOptions(): string {
     '<p class="hint">Lower for acceleration, higher for top speed.</p>' +
     slider('grip', 'Downforce') +
     slider('brakes', 'Brake force') +
-    '<p class="hint">Added downforce trades top speed for grip. Drag the car to look around.</p><button class="mini" data-do="resetTune">Reset tuning</button>'
+    slider('damage', 'Collision damage', 0, 100) +
+    '<p class="hint">Added downforce trades top speed for grip. Damage ranges from cosmetic contact to mechanical consequences. Drag the car to look around.</p><button class="mini" data-do="resetTune">Reset tuning</button>'
   );
 }
 function controlOptions(): string {
@@ -350,6 +355,9 @@ function controlOptions(): string {
     toggle('touch', 'Always show touch') +
     slider('sensitivity', 'Steering response') +
     slider('assist', 'Corner assist') +
+    toggle('abs', 'Anti-lock brakes') +
+    toggle('traction', 'Traction control') +
+    toggle('stability', 'Stability control') +
     slider('deadzone', 'Stick dead zone', 0, 40) +
     select('steerCurve', 'Stick response', ['Linear', 'Progressive', 'Fine control']) +
     toggle('vibrate', 'Gamepad vibration') +
@@ -389,7 +397,7 @@ function controlOptions(): string {
         );
       })
       .join('') +
-    '<p class="hint">Esc always pauses. The right Shift key also boosts. Tap the handbrake as you turn to slide, then ease off and straighten up to bank points.</p><button class="mini" data-do="resetInput">Restore controls</button>'
+    '<p class="hint">Esc pauses. V toggles reverse after the car slows down. The right Shift key also boosts. Tap the handbrake as you turn to slide, then ease off and straighten up to bank points.</p><button class="mini" data-do="resetInput">Restore controls</button>'
   );
 }
 function settingOptions(): string {
@@ -515,6 +523,10 @@ function renderTouch(): void {
         b('left', icon('left'), 'steer') +
         b('right', icon('right'), 'steer') +
         (cfg.manual ? '<div class="col">' + b('up', '+ 1') + b('down', '− 1') + '</div>' : '') +
+        '<div class="col">' +
+        b('reverse', 'Reverse') +
+        b('reset', 'Recover') +
+        '</div>' +
         '</div><div class="controls"><div class="col">' +
         b('boost', 'Boost') +
         b('drift', 'Drift') +
@@ -703,6 +715,7 @@ function setupUI(): void {
         cfg.grip = defaults.grip;
         cfg.gearRatio = defaults.gearRatio;
         cfg.brakes = defaults.brakes;
+        cfg.damage = defaults.damage;
       } else {
         cfg.keys = defaults.keys;
         cfg.pad = defaults.pad;
@@ -711,6 +724,9 @@ function setupUI(): void {
         cfg.touch = defaults.touch;
         cfg.sensitivity = defaults.sensitivity;
         cfg.assist = defaults.assist;
+        cfg.abs = defaults.abs;
+        cfg.traction = defaults.traction;
+        cfg.stability = defaults.stability;
         cfg.deadzone = defaults.deadzone;
         cfg.steerCurve = defaults.steerCurve;
         cfg.vibrate = defaults.vibrate;

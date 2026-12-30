@@ -61,6 +61,22 @@ try {
     if (scene === 'drive') pause();
   });
   canvas.addEventListener('webglcontextrestored', () => location.reload());
+  if (new URLSearchParams(location.search).has('e2e')) {
+    Object.defineProperty(window, '__raxorinneE2E', {
+      value: () => ({
+        scene,
+        player: game
+          ? {
+              s: game.player.s,
+              v: game.player.v,
+              gear: game.player.gear,
+              yaw: game.player.yaw,
+              roll: game.player.roll,
+            }
+          : null,
+      }),
+    });
+  }
 } catch (e: unknown) {
   fail(e);
 }

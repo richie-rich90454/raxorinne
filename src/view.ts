@@ -31,9 +31,19 @@ function drawScene(t: number, dt: number, I: InputState): void {
   const home = !driving && !hold && scene !== 'results',
     show = !driving;
   const race = game;
-  const p: Driver = home ? newDriver() : (race?.player ?? newDriver());
+  const source = home ? newDriver(0, 0, cfg.car) : (race?.player ?? newDriver()),
+    alpha = clamp(simBank * 120),
+    p: Driver =
+      driving && race
+        ? {
+            ...source,
+            s: mix(source.previousS, source.s, alpha),
+            x: mix(source.previousX, source.x, alpha),
+            yaw: mix(source.previousYaw, source.yaw, alpha),
+          }
+        : source;
   const { p: cp, r, u, f, fr } = pose(p);
-  const back = driving && I.back,
+  const back = driving && (I.back || (p.gear === -1 && cfg.camera < 2)),
     portrait = innerWidth <= innerHeight,
     aspect = innerWidth / innerHeight;
   scenery(p.s, back, show);
@@ -111,7 +121,15 @@ function drawScene(t: number, dt: number, I: InputState): void {
   if (!home && race) {
     for (const o of race.traffic) {
       if (o.s - p.s > (back ? 26 : 265) || o.s - p.s < (back ? -240 : -19)) continue;
-      showCar(o, o.id);
+      showCar(
+        {
+          ...o,
+          s: mix(o.previousS, o.s, alpha),
+          x: mix(o.previousX, o.x, alpha),
+          yaw: mix(o.previousYaw, o.yaw, alpha),
+        },
+        o.id,
+      );
     }
     const ghost = race.getGhost();
     if (ghost && abs(ghost.s - p.s) < 260 && hypot(ghost.s - p.s, ghost.x - p.x) > 1.25)
@@ -244,6 +262,7 @@ function rainfall(t: number): void {
 }
 function speedometer(p: Driver, w: number, h: number, scale: number, touch: boolean): void {
   const c = ctx,
+    gearLabel = p.gear === -1 ? 'R' : 'G' + p.gear,
     small = w < 700,
     s = scale * (touch ? 0.83 : 1);
   if (h > w) {
@@ -251,7 +270,7 @@ function speedometer(p: Driver, w: number, h: number, scale: number, touch: bool
     c.translate(18, h - (touch ? 149 : 64));
     panelFade(64, 5, 103);
     label(formatSpeed(p.v), 0, -5, 31, 'white', 'left', true);
-    label(unit() + '   G' + p.gear, 76, -3, 14, acid);
+    label(unit() + '   ' + gearLabel, 76, -3, 14, acid);
     line(0, 18, 151, 5, '#071220bf');
     line(0, 18, p.charge * 151, 5, p.boosting ? cyan : acid);
     label('BOOST', 0, 39, 12);
@@ -274,7 +293,7 @@ function speedometer(p: Driver, w: number, h: number, scale: number, touch: bool
   }
   label(formatSpeed(p.v), -3, -6, 63, 'white', 'center', true);
   label(unit(), 0, 35, 14, '#dae2eb', 'center');
-  label('G' + p.gear, 0, -58, 19, acid, 'center', true);
+  label(gearLabel, 0, -58, 19, acid, 'center', true);
   label('BOOST', -91, 75, 13, 'white');
   label(round(p.charge * 100) + '%', 91, 75, 13, p.boosting ? cyan : acid, 'right');
   c.transform(1, 0, -0.23, 1, 21, 0);
@@ -506,7 +525,25 @@ function drawHUD(dt: number, p: Driver, back: boolean): void {
       true,
     );
   } else if (race.draft) label('SLIPSTREAM', w * 0.5, h * 0.237, 21 * s, cyan, 'center', true);
-  if (cfg.manual && p.rpm > 0.964 && p.gear < 6)
+  if (cfg.manual && p.gear > 0 && p.rpm > 0.964 && p.gear < 6)
     label('SHIFT UP', w * 0.5, h * 0.72, 18 * s, acid, 'center', true);
+  const damage = max(
+    p.damage.body,
+    p.damage.engine,
+    p.damage.steering,
+    p.damage.brakes,
+    ...p.damage.tires,
+    ...p.damage.suspension,
+  );
+  if (damage > 0.06)
+    label(
+      'DAMAGE  ' + round(damage * 100) + '%',
+      w * 0.5,
+      h * 0.81,
+      14 * s,
+      '#ff6870',
+      'center',
+      true,
+    );
   c.restore();
 }

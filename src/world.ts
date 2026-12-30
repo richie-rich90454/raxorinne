@@ -1,6 +1,5 @@
 // Scenery is generated in short sections. Old GPU buffers are retired behind the car.
-const chunkLength = 96,
-  edge = 8.4;
+const chunkLength = 96;
 interface ChunkPoint {
   f: TrackFrame;
   t: (d?: number, y?: number) => Vec3;
@@ -236,8 +235,19 @@ function gates(m: Mesh, i: number, finish = false): void {
     at = fr.at;
   const Y = finish ? 6.5 : 5.8;
   for (const sign of [-1, 1]) {
-    m.beam(at(sign * 8.82, -0.5), at(sign * 8.82, Y + 0.3), 0.47, coal);
-    m.beam(at(sign * 8.53, 0.3), at(sign * 8.53, Y), 0.162, 0xe1ff39, LIT);
+    m.beam(
+      at(sign * (trackProfile.barrier - 0.32), -0.5),
+      at(sign * (trackProfile.barrier - 0.32), Y + 0.3),
+      0.47,
+      coal,
+    );
+    m.beam(
+      at(sign * (trackProfile.barrier - 0.61), 0.3),
+      at(sign * (trackProfile.barrier - 0.61), Y),
+      0.162,
+      0xe1ff39,
+      LIT,
+    );
   }
   m.beam(at(-9.1, Y), at(9.1, Y), 0.85, coal, 0, 1.86);
   if (finish) {
@@ -317,38 +327,69 @@ function chunk(index: number): WorldSector {
     const s = start + j * 3,
       f = road.frame(s),
       t = f.at;
-    const verts: [Vec3, Vec3, Vec3, Vec3, Vec3] = [
-      t(9, -0.07),
-      t(11.75, -0.18),
-      t(16, 2 + 2 * sin(s * 0.038)),
-      [f.x + 35, 35 + 8 * sin(s * 0.032), s],
-      [f.x + 78, 51 + 10 * cos(s * 0.028), s],
-    ];
+    const roadEdge = trackProfile.shoulderEdge,
+      verts: [Vec3, Vec3, Vec3, Vec3, Vec3] = [
+        t(roadEdge, -0.07),
+        t(11.75, -0.18),
+        t(16, 2 + 2 * sin(s * 0.038)),
+        [f.x + 35, 35 + 8 * sin(s * 0.032), s],
+        [f.x + 78, 51 + 10 * cos(s * 0.028), s],
+      ];
     points.push({ f, t, verts, s });
   }
   for (let j = 0; j < 32; j++) {
     const { f, t: a, verts: q, s } = itemAt(points, j),
       { t: b, verts: w } = itemAt(points, j + 1);
-    lane.quad(a(-9), a(9), b(9), b(-9), tunnel ? 0x272636 : 0x515663, ROAD, [
-      [-9, s],
-      [9, s],
-      [9, s + 3],
-      [-9, s + 3],
-    ]);
-    const strip = (x: number, w: number, h: number, col: ColorValue, k = 0): void =>
-      lane.quad(a(x - w, h), a(x + w, h), b(x + w, h), b(x - w, h), col, k);
+    const roadEdge = trackProfile.shoulderEdge;
+    lane.quad(
+      a(-roadEdge),
+      a(roadEdge),
+      b(roadEdge),
+      b(-roadEdge),
+      tunnel ? 0x272636 : 0x515663,
+      ROAD,
+      [
+        [-roadEdge, s],
+        [roadEdge, s],
+        [roadEdge, s + 3],
+        [-roadEdge, s + 3],
+      ],
+    );
+    const strip = (
+      x: number,
+      w: number,
+      h: number,
+      col: ColorValue,
+      k = 0,
+      followsSurface = false,
+    ): void => {
+      const leftA = followsSurface ? road.surfaceAt(s, x - w).height : h,
+        rightA = followsSurface ? road.surfaceAt(s, x + w).height : h,
+        leftB = followsSurface ? road.surfaceAt(s + 3, x - w).height : h,
+        rightB = followsSurface ? road.surfaceAt(s + 3, x + w).height : h;
+      lane.quad(a(x - w, leftA), a(x + w, rightA), b(x + w, rightB), b(x - w, leftB), col, k);
+    };
     if (j % 3 === 0) for (const x of [-4.13, 0, 4.13]) strip(x, 0.076, 0.016, 0xe2e5df);
     for (const sign of [-1, 1]) {
-      strip(sign * 7.96, 0.094, 0.019, 0xffffff);
+      strip(sign * trackProfile.asphaltEdge, 0.094, 0.019, 0xffffff);
       strip(
-        sign * 8.46,
-        0.29,
+        sign * trackProfile.curbCenter,
+        trackProfile.curbHalfWidth,
         0.022,
         (j + index * 32) % 2 ? 0xfbf4df : kind === 0 ? 0x0eadd2 : 0xe94b32,
+        0,
+        true,
       );
-      strip(sign * 8.96, 0.235, 0.015, 0xbab3a3);
+      strip(
+        sign * trackProfile.shoulderCenter,
+        trackProfile.shoulderHalfWidth,
+        0.015,
+        0xbab3a3,
+        0,
+        true,
+      );
       // Low crash barriers and small reflectors.
-      const x = 9.14 * sign;
+      const x = trackProfile.barrier * sign;
       world.quad(a(x, -0.27), a(x, 0.4), b(x, 0.4), b(x, -0.27), 0xc7d2cd);
       world.quad(
         a(x, 0.4),

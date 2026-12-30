@@ -10,6 +10,94 @@ interface CarPreset {
   drift: number;
   paint: number;
   desc: string;
+  mass: number;
+  wheelbase: number;
+  track: number;
+  bodyLength: number;
+  bodyWidth: number;
+  cgHeight: number;
+  wheelRadius: number;
+  yawInertia: number;
+  peakTorque: number;
+  idleRpm: number;
+  redline: number;
+  finalDrive: number;
+  gearRatios: readonly number[];
+  drive: 'rwd' | 'awd';
+  steerAngle: number;
+  brakeTorque: number;
+  dragArea: number;
+  downforceArea: number;
+  springRate: number;
+  damperRate: number;
+}
+
+type SurfaceKind = 'asphalt' | 'curb' | 'shoulder' | 'sand' | 'gravel' | 'snow';
+
+interface SurfaceProperties {
+  kind: SurfaceKind;
+  friction: number;
+  rollingResistance: number;
+  roughness: number;
+  height: number;
+  supported: boolean;
+}
+
+interface WheelState {
+  omega: number;
+  rotation: number;
+  suspension: number;
+  suspensionVelocity: number;
+  normalLoad: number;
+  slipRatio: number;
+  slipAngle: number;
+  forceLong: number;
+  forceLat: number;
+  contact: boolean;
+  surface: SurfaceKind;
+}
+
+interface VehicleDamage {
+  body: number;
+  front: number;
+  rear: number;
+  left: number;
+  right: number;
+  engine: number;
+  steering: number;
+  brakes: number;
+  tires: [number, number, number, number];
+  suspension: [number, number, number, number];
+}
+
+interface PhysicsAids {
+  abs: boolean;
+  traction: boolean;
+  stability: boolean;
+  steeringAssist: number;
+  downforce: number;
+}
+
+interface PhysicsTelemetry {
+  engineForce: number;
+  brakeForce: number;
+  longitudinalForce: number;
+  lateralForce: number;
+  normalLoad: number;
+  combinedSlip: number;
+}
+
+interface CollisionEvent {
+  a: Driver;
+  b: Driver | null;
+  kind: 'vehicle' | 'barrier';
+  impulse: number;
+  energy: number;
+  closingSpeed: number;
+  contactX: number;
+  contactS: number;
+  regionA: 'front' | 'rear' | 'left' | 'right';
+  regionB?: 'front' | 'rear' | 'left' | 'right';
 }
 
 interface CoursePreset {
@@ -45,6 +133,10 @@ interface GameConfig {
   difficulty: number;
   manual: boolean;
   assist: number;
+  abs: boolean;
+  traction: boolean;
+  stability: boolean;
+  damage: number;
   sensitivity: number;
   deadzone: number;
   volume: number;
@@ -74,6 +166,19 @@ interface Driver {
   spin: number;
   roll: number;
   pitch: number;
+  yawRate: number;
+  heave: number;
+  heaveVelocity: number;
+  accelerationLong: number;
+  accelerationLat: number;
+  engineRpm: number;
+  car: number;
+  pendingGear: number;
+  collisionCooldown: number;
+  stuckTime: number;
+  reverseTime: number;
+  wheels: [WheelState, WheelState, WheelState, WheelState];
+  damage: VehicleDamage;
   drift: number;
   gear: number;
   rpm: number;
@@ -83,6 +188,9 @@ interface Driver {
   braking: boolean;
   burst: number;
   wall: number;
+  previousS: number;
+  previousX: number;
+  previousYaw: number;
   id?: number;
   skill?: number;
   goal?: number;
@@ -102,6 +210,9 @@ interface TrafficDriver extends Driver {
   decide?: number;
   level?: number;
   lane?: number;
+  aggression: number;
+  caution: number;
+  consistency: number;
 }
 
 interface InputState {
@@ -111,6 +222,7 @@ interface InputState {
   drift: boolean;
   boost: boolean;
   back: boolean;
+  reverse: boolean;
 }
 
 interface TrackFrame {
@@ -167,6 +279,13 @@ type ReplayRow = [
   number,
   boolean,
   boolean,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
 ];
 type ReplaySample = ReplayRow[];
 

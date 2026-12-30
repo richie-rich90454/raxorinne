@@ -6,6 +6,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const sourceDir = new URL('./src/', import.meta.url);
 const scriptOrder = [
   'core',
+  'physics',
   'renderer',
   'cars',
   'world',

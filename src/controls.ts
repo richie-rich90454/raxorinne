@@ -5,6 +5,7 @@ const bindings = {
   right: ['Steer right', 'KeyD', 15, 'ArrowRight'],
   boost: ['Boost', 'ShiftLeft', 0, 'ShiftRight'],
   drift: ['Handbrake', 'Space', 1],
+  reverse: ['Toggle reverse', 'KeyV', 12],
   camera: ['Change camera', 'KeyC', 3],
   back: ['Look back', 'KeyB', 2],
   reset: ['Recover', 'KeyR', 8],
@@ -104,6 +105,7 @@ function getInput(): InputState {
     drift: value('drift') > 0.25,
     boost: value('boost') > 0.25,
     back: value('back') > 0.25,
+    reverse: value('reverse') > 0.25,
   };
 }
 function bindTo(code: string | number): void {
@@ -172,16 +174,13 @@ function once(id: ControlAction): void {
     storeSettings();
     game.signal(itemAt(['Chase', 'Low chase', 'Hood', 'Bumper'], cfg.camera));
   }
-  if (id === 'reset' && game.count <= 0) {
-    const p = game.player;
-    p.x = p.lat = p.steer = p.yaw = p.drift = 0;
-    p.v *= 0.58;
-    game.crash(0.25);
-    game.signal('Recovered');
-  }
+  if (id === 'reset' && game.count <= 0) game.recover();
   if (id === 'pause') pause();
-  if (cfg.manual && (id === 'up' || id === 'down'))
-    game.shift(game.player.gear + (id === 'up' ? 1 : -1));
+  if (cfg.manual && (id === 'up' || id === 'down')) {
+    const gear = game.player.gear,
+      next = id === 'up' ? (gear === -1 ? 1 : gear + 1) : gear === 1 ? -1 : gear - 1;
+    game.shift(next);
+  }
 }
 function setupInput(): void {
   window.addEventListener('keydown', (e) => {

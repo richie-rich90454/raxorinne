@@ -121,6 +121,13 @@ class Replay {
         o.spin,
         o.boosting,
         o.braking,
+        o.car,
+        o.gear,
+        o.damage.body,
+        o.damage.front,
+        o.damage.rear,
+        o.damage.left,
+        o.damage.right,
       ]);
       this.samples.push(sample);
       this.duration = g.elapsed;
@@ -137,10 +144,20 @@ class Replay {
         interpolation = t * this.hz - i;
       const at = (index: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7): number =>
         mix(row[index], next[index], interpolation);
-      const s = at(0);
-      return {
+      const s = at(0),
+        x = at(1),
+        car = row[11],
+        spec = itemAt(cars, car),
+        driver = newDriver(s, x, car);
+      driver.damage.body = mix(row[13], next[13], interpolation);
+      driver.damage.front = mix(row[14], next[14], interpolation);
+      driver.damage.rear = mix(row[15], next[15], interpolation);
+      driver.damage.left = mix(row[16], next[16], interpolation);
+      driver.damage.right = mix(row[17], next[17], interpolation);
+      for (const wheel of driver.wheels) wheel.rotation = s / spec.wheelRadius;
+      return Object.assign(driver, {
         s,
-        x: at(1),
+        x,
         yaw: at(2),
         v: at(3),
         steer: at(4),
@@ -148,17 +165,17 @@ class Replay {
         roll: at(6),
         pitch: at(7),
         lat: 0,
-        gear: 1,
+        gear: row[12],
         rpm: 0.14,
         shifting: 0,
         charge: 0.54,
-        spin: s / 0.385,
+        spin: s / spec.wheelRadius,
         boosting: row[9],
         braking: row[10],
         burst: 0,
         wall: 0,
         id: j - 1,
-      };
+      });
     });
   }
   show(dt: number): void {

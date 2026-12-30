@@ -9,13 +9,16 @@ function carAt<T>(items: readonly T[], index: number): T {
   if (item === undefined) throw new RangeError('Car geometry index out of range.');
   return item;
 }
+function carLength(id: number): number {
+  return carAt([2.28, 2.17, 2.43], id);
+}
 function carBody(id: number, color: number, stripe: number, wing: boolean, detail = true): Mesh {
   const m = new Mesh(),
     retro = id === 1,
     lm = id === 2,
     H = retro ? 0.095 : lm ? -0.09 : 0,
-    L = lm ? 2.43 : retro ? 2.17 : 2.28;
-  const axle = lm ? 1.5 : retro ? 1.27 : 1.39;
+    L = carLength(id);
+  const axle = carAt(cars, id).wheelbase * 0.5;
   const profiles: [number, number, number, number][] = [
     [-L, 0.945, 0.785, 0.19],
     [-L + 0.09, 1.005, 0.835, 0.16],
@@ -324,17 +327,101 @@ function makeWheel(detail = true): Mesh {
     }
   return m.upload();
 }
-let wheel: Mesh | undefined;
-let lowWheel: Mesh | undefined;
-let carMesh: Mesh | undefined;
+interface CosmeticDamageMeshes {
+  body: Mesh;
+  front: Mesh;
+  rear: Mesh;
+  left: Mesh;
+  right: Mesh;
+}
+function makeCosmeticDamage(id: number): CosmeticDamageMeshes {
+  const body = new Mesh(),
+    front = new Mesh(),
+    rear = new Mesh(),
+    left = new Mesh(),
+    right = new Mesh(),
+    length = carLength(id);
+  const scratch = (mesh: Mesh, a: Vec3, b: Vec3, halfWidth: Vec3): void => {
+    mesh.quad(
+      add(a, halfWidth),
+      add(b, halfWidth),
+      sub(b, halfWidth),
+      sub(a, halfWidth),
+      0xbcc1c2,
+      PAINT,
+    );
+  };
+
+  scratch(body, [0.12, 0.934, length - 1.04], [0.28, 0.918, length - 0.68], [0, 0.005, 0]);
+  scratch(body, [-0.22, 0.938, length - 0.91], [-0.09, 0.927, length - 0.58], [0, 0.005, 0]);
+  for (const side of [-1, 1]) {
+    scratch(
+      front,
+      [side * 0.28, 0.236, length + 0.058],
+      [side * 0.48, 0.281, length + 0.058],
+      [0, 0.006, 0],
+    );
+    scratch(
+      rear,
+      [side * 0.48, 0.207, -length - 0.056],
+      [side * 0.31, 0.254, -length - 0.056],
+      [0, 0.006, 0],
+    );
+    scratch(
+      side < 0 ? left : right,
+      [side * 1.025, 0.411, 0.32],
+      [side * 1.025, 0.461, -0.19],
+      [0, 0.006, 0],
+    );
+    scratch(
+      side < 0 ? left : right,
+      [side * 1.026, 0.365, 0.16],
+      [side * 1.026, 0.394, -0.34],
+      [0, 0.004, 0],
+    );
+  }
+  return {
+    body: body.upload(),
+    front: front.upload(),
+    rear: rear.upload(),
+    left: left.upload(),
+    right: right.upload(),
+  };
+}
+function damageLevel(value: number): number {
+  const normalized = value > 1 ? value * 0.01 : value;
+  return Number.isFinite(normalized) ? clamp(normalized) : 0;
+}
+function drawCosmeticDamage(obj: Driver, id: number, model: Float32Array): void {
+  const damage = obj.damage;
+  if (!damage) return;
+  const body = damageLevel(damage.body),
+    parts: readonly [keyof CosmeticDamageMeshes, number][] = [
+      ['body', body],
+      ['front', max(body, damageLevel(damage.front))],
+      ['rear', max(body, damageLevel(damage.rear))],
+      ['left', max(body, damageLevel(damage.left))],
+      ['right', max(body, damageLevel(damage.right))],
+    ],
+    meshes = carAt(cosmeticDamage, id);
+  for (const [part, severity] of parts) {
+    if (severity > 0.035)
+      render.draw(meshes[part], model, false, 0.08 + min(0.37, severity * 0.37));
+  }
+}
+let wheels: Mesh[] = [];
+let lowWheels: Mesh[] = [];
+let playerCars: Mesh[] = [];
 let shadowMesh: Mesh | undefined;
 let brakeMesh: Mesh | undefined;
+let reverseMesh: Mesh | undefined;
 let flameMesh: Mesh | undefined;
-let opponents: Mesh[] = [];
+let opponents: Mesh[][] = [];
+let cosmeticDamage: CosmeticDamageMeshes[] = [];
 function buildCars(): void {
-  if (!wheel) {
-    wheel = makeWheel();
-    lowWheel = makeWheel(false);
+  if (!wheels.length) {
+    wheels = [0, 1, 2].map(() => makeWheel());
+    lowWheels = [0, 1, 2].map(() => makeWheel(false));
     const shadow = new Mesh();
     shadow.quad(
       [-1.58, 0.037, -3.18],
@@ -346,9 +433,11 @@ function buildCars(): void {
     );
     shadowMesh = shadow.upload();
     const brake = new Mesh(),
+      reverse = new Mesh(),
       flame = new Mesh();
     for (const s of [-1, 1]) {
       brake.box([s * 0.59, 0.67, -0.083], 0.56, 0.055, 0.018, 0xff4032, LIT);
+      reverse.box([s * 0.31, 0.641, -0.084], 0.135, 0.041, 0.018, 0xe8f4ff, LIT);
       for (let j = 0; j < 2; j++) {
         const x = s * (0.54 + j * 0.167);
         flame.tube([x, 0.244, -0.131], [x, 0.244, -0.86], 0.078, 0.006, 0x0abaff, LIT, 8);
@@ -356,17 +445,17 @@ function buildCars(): void {
       }
     }
     brakeMesh = brake.upload();
+    reverseMesh = reverse.upload();
     flameMesh = flame.upload();
-    opponents = [
-      0xec3442, 0x19bcdd, 0xfaf8ea, 0x753dce, 0xff7631, 0x54cf63, 0x2a60e5, 0xc6d7de,
-    ].map((c, i) => carBody(i % 3, c, (i + 1) % 3, i % 2 === 0, false));
+    const colors = [0xec3442, 0x19bcdd, 0xfaf8ea, 0x753dce, 0xff7631, 0x54cf63, 0x2a60e5, 0xc6d7de];
+    opponents = colors.map((color, i) =>
+      [0, 1, 2].map((id) => carBody(id, color, (i + 1) % 3, i % 2 === 0, false)),
+    );
+    cosmeticDamage = [0, 1, 2].map(makeCosmeticDamage);
   }
-  if (carMesh) carMesh.dispose();
-  carMesh = carBody(
-    cfg.car,
-    carAt(cfg.paint, cfg.car),
-    carAt(cfg.stripe, cfg.car),
-    carAt(cfg.wing, cfg.car),
+  for (const mesh of playerCars) mesh.dispose();
+  playerCars = [0, 1, 2].map((id) =>
+    carBody(id, carAt(cfg.paint, id), carAt(cfg.stripe, id), carAt(cfg.wing, id)),
   );
 }
 function pose(obj: Driver): { p: Vec3; r: Vec3; u: Vec3; f: Vec3; fr: TrackFrame } {
@@ -375,42 +464,67 @@ function pose(obj: Driver): { p: Vec3; r: Vec3; u: Vec3; f: Vec3; fr: TrackFrame
   const f = norm(add(mul(fr.f, cos(yaw)), mul(fr.side, sin(yaw)))),
     r = norm(cross(fr.u, f)),
     u = cross(f, r);
-  return { p: fr.at(obj.x), r, u, f, fr };
+  return {
+    p: fr.at(obj.x, Number.isFinite(obj.heave) ? obj.heave : 0),
+    r,
+    u,
+    f,
+    fr,
+  };
 }
 function showCar(obj: Driver, index = -1, ghost = false): void {
-  const { p, r, u, f } = pose(obj),
+  const { p, r, u, f, fr } = pose(obj),
     mine = index === -1,
-    id = mine ? cfg.car : index % 3;
-  const a = id === 2 ? 1.5 : id === 1 ? 1.27 : 1.39;
-  const shadow = basis(p, r, u, f);
-  const roll = mine ? obj.roll || 0 : 0,
-    bounce = mine ? obj.pitch || 0 : 0;
+    requestedId = obj.car,
+    id =
+      Number.isInteger(requestedId) && requestedId >= 0 && requestedId < cars.length
+        ? requestedId
+        : mine
+          ? cfg.car
+          : index % 3,
+    spec = carAt(cars, id),
+    axle = spec.wheelbase * 0.5,
+    wheelScale = spec.wheelRadius / 0.385,
+    bodyMesh = mine ? carAt(playerCars, id) : carAt(opponents[index] ?? carAt(opponents, 0), id);
+  const shadow = basis(fr.at(obj.x), r, u, f);
+  const roll = Number.isFinite(obj.roll) ? obj.roll : 0,
+    bounce = Number.isFinite(obj.pitch) ? obj.pitch : 0;
   const R = add(r, mul(u, roll)),
     F = add(f, mul(u, bounce)),
     U = norm(cross(F, R));
   const model = basis(p, R, U, F);
   if (!ghost) render.draw(shadowMesh, shadow, false, 0.74);
-  render.draw(mine ? carMesh : opponents[index], model, !ghost, ghost ? 0.31 : 1);
+  render.draw(bodyMesh, model, !ghost, ghost ? 0.31 : 1);
   if (ghost) return;
-  const b = basis(add(p, mul(F, -(id === 2 ? 2.43 : id === 1 ? 2.17 : 2.28))), R, U, F);
+  drawCosmeticDamage(obj, id, model);
+  const b = basis(add(p, mul(F, -carLength(id))), R, U, F);
   if (obj.braking) render.draw(brakeMesh, b, false);
+  if (obj.gear < 0) render.draw(reverseMesh, b, false);
   if (obj.boosting) render.draw(flameMesh, b, false);
-  for (const t of [-1, 1])
-    for (const s of [-1, 1]) {
-      const P = add(add(p, mul(r, s * (t < 0 ? 0.925 : 0.902))), add(mul(f, a * t), mul(u, 0.385)));
-      const steer = t > 0 && mine ? (obj.steer || 0) * 0.26 - (obj.yaw || 0) * 0.6 : 0;
-      const X = add(mul(r, cos(steer)), mul(f, -sin(steer))),
-        Z = add(mul(f, cos(steer)), mul(r, sin(steer)));
-      const angle = obj.spin || 0;
-      render.draw(
-        mine ? wheel : lowWheel,
-        basis(
-          P,
-          mul(X, s),
-          add(mul(u, cos(angle)), mul(Z, sin(angle))),
-          add(mul(Z, cos(angle)), mul(u, -sin(angle))),
-        ),
-        false,
-      );
-    }
+  for (const wheelIndex of [0, 1, 2, 3] as const) {
+    const front = wheelIndex < 2,
+      left = wheelIndex % 2 === 0,
+      side = left ? -1 : 1,
+      state = obj.wheels?.[wheelIndex],
+      rawTravel = state?.suspension ?? 0,
+      travel = Number.isFinite(rawTravel) ? clamp(rawTravel, -0.18, 0.18) : 0,
+      rawRotation = state?.rotation,
+      angle = Number.isFinite(rawRotation) ? rawRotation : obj.spin || 0,
+      steer = front
+        ? clamp((obj.steer || 0) * spec.steerAngle - (obj.yaw || 0) * 0.6, -0.58, 0.58)
+        : 0,
+      X = add(mul(R, cos(steer)), mul(F, -sin(steer))),
+      Z = add(mul(F, cos(steer)), mul(R, sin(steer))),
+      P = add(
+        add(p, mul(R, side * spec.track * 0.5)),
+        add(mul(F, front ? axle : -axle), mul(U, spec.wheelRadius + travel)),
+      ),
+      wheelUp = add(mul(U, cos(angle)), mul(Z, sin(angle))),
+      wheelForward = add(mul(Z, cos(angle)), mul(U, -sin(angle)));
+    render.draw(
+      carAt(mine ? wheels : lowWheels, id),
+      basis(P, mul(X, side), mul(wheelUp, wheelScale), mul(wheelForward, wheelScale)),
+      false,
+    );
+  }
 }
