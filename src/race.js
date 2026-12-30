@@ -1,0 +1,316 @@
+const names = ['AYO', 'RIO', 'NOA', 'MIA', 'JIN', 'LEX', 'SOL', 'ZEE'];
+const ratios = [0, .249, .396, .55, .705, .855, 1];
+function newDriver(s = 0, x = 0) {
+  return {
+    s, x, v: 0, lat: 0, yaw: 0, steer: 0, spin: 0, roll: 0, pitch: 0, drift: 0, gear: 1, rpm: .14,
+        shifting: 0, charge: .54, boosting: false, braking: false, burst: 0, wall: 0
+  }
+}
+class Race {
+  constructor() {
+    this.player = newDriver(0, -1.96);
+    this.elapsed = 0;
+    this.count = 3;
+    this.traffic = [];
+    this.done = false;
+    this.events = {text: '', style: '', until: 0};
+    this.near = 0;
+    this.drafted = 0;
+    this.top = 0;
+    this.draft = false;
+    this.combo = 0;
+    this.points = 0;
+    this.chain = 1;
+    this.cleanTime = 0;
+    this.pass = 0;
+    this.slipTime = 0;
+    this.impact = 0;
+    this.rank = 8;
+    this.gates = 0;
+    this.lastGate = -1;
+    this.region = road.kind;
+    this.previous = read(bestKey(), null);
+    this.history = [];
+    this.ghost = null;
+    this.rng = random(road.seed + 377);
+    this.personal = false;
+    if (cfg.mode === 0)
+      for (let i = 0; i < 7; i++) {
+        let o = newDriver(7 + i * 9, [2, -5.86, 5.93, -1.91, 2.05, -5.91, 2.1][i]);
+        Object.assign(o, {id: i, skill: .95 + i * .009, goal: o.x, decide: i * .27, level: 0, hit: 0});
+        this.traffic.push(o)
+      }
+    if (cfg.mode === 1 && cfg.ghost) {
+      const trace = read('ghost', null);
+      if (trace?.key === courseID() && trace.data?.length) this.ghost = trace.data
+    }
+    if (cfg.mode === 3) {
+      this.nextTraffic = 112;
+      this.spawn()
+    }
+  }
+  signal(text, style = '', life = 1.45) {
+    this.events = { text, style, until: this.elapsed + life }
+  }
+  sound(name) { this.onSound?.(name) }
+  shift(n) {
+    const a = this.player;
+    if (a.shifting > 0 || n < 1 || n > 6 || n === a.gear) return;
+    a.gear = n;
+    a.shifting = .146;
+    this.sound('shift')
+  }
+  spawn() {
+    this.nextTraffic = max(this.nextTraffic, this.player.s + 110);
+    while (this.nextTraffic < this.player.s + 610 && this.traffic.length < 30) {
+      let s = this.nextTraffic, l = floor(this.rng() * 4), v = 20 + this.rng() * 19;
+      const put = (lane, v) => {
+        if (this.traffic.some(o => o.lane === lane && abs(s - o.s) < 31)) return;
+        let o = newDriver(s, lane * 4.08 - 6.12);
+        Object.assign(o, {v, id: floor(this.rng() * 8), hit: 0, lane});
+        this.traffic.push(o)
+      };
+      put(l, v);
+      if (this.rng() < [.19, .4, .72][cfg.flow]) put((l + 1 + floor(2 * this.rng())) % 4, v);
+      this.nextTraffic += (54 + this.rng() * 104) * [1.46, 1, .68][cfg.flow]
+    }
+  }
+  getGhost() {
+    if (!this.ghost) return null;
+    let i = floor(this.elapsed * 10), t = this.elapsed * 10 - i, a = this.ghost[i], b = this.ghost[i + 1];
+    if (!a || !b) return null;
+    return { s: mix(a[0], b[0], t) * .1, x: mix(a[1], b[1], t) * .01, yaw: mix(a[2], b[2], t) * .001 }
+  }
+  predict(o) {
+    const v = o.v, far = road.frame(o.s + max(20, v * .88)), next = road.frame(o.s + max(32, v * 1.67));
+    o.level = max(abs(far.bend), abs(next.bend) * .91, abs(road.frame(o.s).bend) * .85);
+    let options = [-6.04, -2.03, 2.03, 6.04], best = Infinity;
+    for (const d of options) {
+      let cost = abs(d - o.x) * .44 + abs(d - Math.sign(far.bend) * 2) * .12 + this.rng() * 2;
+      for (const other of [this.player, ...this.traffic])
+        if (other !== o && other.s - o.s > -6 && other.s - o.s < 31 && abs(d - other.x) < 3.1) cost += 12;
+      if (cost < best) {
+        best = cost;
+        o.goal = d
+      }
+    }
+  }
+  updateOpponents(dt) {
+    const p = this.player, free = cfg.mode === 3;
+    if (free) {
+      this.traffic = this.traffic.filter(o => o.s > p.s - 96 && o.s < p.s + 820);
+      this.nextTraffic = min(this.nextTraffic + dt * min(26, p.v), p.s + 650);
+      this.spawn()
+    }
+    let draft = false;
+    for (const o of this.traffic) {
+      let gap = o.s - p.s;
+      o.hit = max(0, o.hit - dt);
+      if (!free) {
+        o.decide -= dt;
+        if (o.decide <= 0) {
+          this.predict(o);
+          o.decide = .29 + this.rng() * .41
+        }
+        let pace = [.876, .982, 1.071][cfg.difficulty] * o.skill * (cfg.rain ? .94 : 1);
+        let maxV = (88.7 - max(0, o.level - .003) * 1054) * pace + clamp(-gap * .02, -6, 5);
+        for (const k of [p, ...this.traffic])
+          if (k !== o && k.s > o.s && k.s - o.s < 10 && abs(k.x - o.x) < 2.19)
+            maxV = min(maxV, max(9, k.v - 2.5));
+        let prev = o.v;
+        o.v += clamp((maxV - o.v) * 2.2, -21, (13.1 - o.v * .084) * pace) * dt;
+        o.braking = (o.v - prev) < -dt * 3;
+        o.lat = damp(o.lat, clamp((o.goal - o.x) * 2.1, -6.4, 6.4), 6.4, dt);
+        o.x = clamp(o.x + o.lat * dt, -7.66, 7.66);
+        o.yaw = atan2(o.lat, max(20, o.v))
+      } else {
+        for (let k of this.traffic)
+          if (k !== o && k.lane === o.lane && k.s > o.s && k.s - o.s < 14) o.v = min(o.v, k.v)
+      }
+      o.spin = wrap(o.spin + o.v * dt / .385, TAU);
+      o.s += o.v * dt;
+      gap = o.s - p.s;
+      let dx = p.x - o.x, dis = abs(dx);
+      if (gap > 4.28 && gap < 28 && dis < 2.7 && p.v > 24) draft = true;
+      if (abs(gap) < 4.41 && dis < 2.05 && o.hit <= 0) {
+        let side = dx >= 0 ? 1 : -1;
+        if (gap > 2.65 && o.v < p.v) {
+          p.v = max(o.v * .87, min(p.v * .79, o.v + 1.6));
+          p.s = o.s - 4.45
+        } else if (gap < -2.65 && o.v > p.v) {
+          o.v = p.v * .85;
+          o.s = p.s - 4.52
+        } else {
+          p.x = clamp(o.x + side * 2.09, -7.91, 7.91);
+          p.lat = side * 4.7;
+          if (!free) {
+            o.x = clamp(o.x - side * .43, -7.48, 7.48);
+            o.lat = -side * 4
+          }
+          p.v *= .965
+        }
+        o.hit = .33;
+        o.touched = true;
+        this.crash(.58)
+      }
+      if (!o.passed && gap < -4.42) {
+        o.passed = true;
+        if (!o.touched && p.v > 25 && dis < 3.5) {
+          this.near++;
+          p.charge = clamp(p.charge + .138);
+          this.signal('Close pass   +14%', 'good');
+          this.sound('bonus')
+        }
+        if (free) {
+          this.pass++;
+          if (!o.touched) this.cleanTime++
+        }
+      }
+      if (!free && gap > 6) o.passed = false
+    }
+    this.draft = draft;
+    if (draft) {
+      p.charge = clamp(p.charge + dt * .195);
+      this.drafted += dt
+    }
+    if (!free) this.rank = 1 + this.traffic.filter(o => o.s > p.s).length
+  }
+  crash(n) {
+    if (this.impact < .13) this.sound('hit');
+    this.impact = max(n, this.impact);
+    this.combo = 0;
+    this.chain = 1;
+    this.slipTime = 0;
+    this.cleanTime = 0
+  }
+  bank() {
+    if (this.combo >= 30) {
+      let earned = round(this.combo * this.chain);
+      this.points += earned;
+      this.signal('Drift   +' + earned.toLocaleString(), 'good');
+      this.player.charge = clamp(this.player.charge + min(.38, this.combo * .000064))
+    }
+    this.combo = 0;
+    this.chain = 1
+  }
+  tick(dt, I) {
+    if (this.done) return;
+    let p = this.player, car = cars[cfg.car];
+    if (this.count > 0) {
+      const last = Math.ceil(this.count);
+      this.count = max(0, this.count - dt);
+      p.rpm = damp(p.rpm, I.gas ? .76 + .1 * sin(this.count * 28) : .15, 12, dt);
+      if (Math.ceil(this.count) < last) this.sound(this.count ? 'tick' : 'go');
+      if (this.count === 0) {
+        this.signal('GO!', 'go', .74);
+        if (cfg.mode === 1) this.history.push([0, round(p.x * 100), 0])
+      }
+      return
+    }
+    this.elapsed += dt;
+    if (road.tour && this.region !== road.region(p.s)) {
+      this.region = road.region(p.s);
+      if (p.s > 400) {
+        this.signal(courses[this.region].name, 'good', 2.6);
+        this.sound('bonus')
+      }
+    }
+    this.impact = max(0, this.impact - dt * 2.8);
+    const fr = road.frame(p.s), v = p.v, last = p.s;
+    let throttle = I.gas, brake = I.brake;
+    let ratio = (cfg.gearRatio - 50) * .0023, top = car.v * (1 + ratio) + (50 - cfg.grip) * .067;
+    if (!cfg.manual) {
+      if (p.gear < 6 && v > ratios[p.gear] * top * .975)
+        this.shift(p.gear + 1);
+      else if (p.gear > 1 && v < ratios[p.gear - 1] * top * .79)
+        this.shift(p.gear - 1)
+    }
+    p.shifting = max(0, p.shifting - dt);
+    p.burst = max(0, p.burst - dt);
+    p.wall = max(0, p.wall - dt);
+    const redline = ratios[p.gear] * top, load = clamp(v / redline);
+    p.rpm = damp(p.rpm, clamp(load + .094 * throttle, .135, 1), 17, dt);
+    const burning = I.boost && p.charge > .002 && v > 5;
+    if ((burning || p.burst > 0) && !p.boosting) this.sound('boost');
+    p.boosting = burning || p.burst > 0;
+    if (burning && p.burst <= 0) p.charge = max(0, p.charge - dt * .258);
+    const turn = clamp(I.steer, -1, 1), response = 6 + cfg.sensitivity * .138;
+    p.steer = damp(p.steer, turn, abs(turn) < .04 ? response * 1.33 : response, dt);
+    const grip = car.grip * (.89 + cfg.grip * .0022) * (cfg.rain ? .855 : 1);
+    const sliding = I.drift && v > 12 && (abs(p.steer) > .14 || p.drift > .27);
+    p.drift = damp(p.drift, sliding ? 1 : 0, sliding ? 5.3 : 3.9, dt);
+    let drag = .84 + v * v * .00084 + abs(p.steer) * v * .013 + p.drift * 3.4;
+    const torque =
+        car.acc * (1 - ratio) * (1 - .34 * load) * (cfg.manual ? clamp(.37 + load * 1.4, .45, 1) : 1);
+    let engine = p.shifting > 0 || v >= redline ? 0 : torque * throttle;
+    let accel = engine - drag - brake * (13 + cfg.brakes * .22) - fr.f[1] * 9.81;
+    if (!throttle) accel -= 1.86;
+    if (p.boosting) accel += v < top ? 14.9 : 10.5;
+    p.v = clamp(v + dt * accel, 0, top * 1.26);
+    p.braking = brake > .1 || I.drift;
+    let assist = cfg.assist / 100, steerPower = (11.8 + cfg.sensitivity * .051) * clamp(v / 28) * grip;
+    const force = clamp(fr.bend * v * v, -72, 72) * (1 - assist * .77) / grip;
+    let speedTarget = steerPower * p.steer * (1 + p.drift * .23) - force * .314 * (1 - p.drift * .38);
+    p.lat = damp(p.lat, speedTarget, (6.4 + assist * 3.8) * grip * (1 - p.drift * .66), dt);
+    p.x += p.lat * dt;
+    if (abs(p.x) > 7.91) {
+      const sign = Math.sign(p.x);
+      p.x = sign * 7.89;
+      if (p.wall === 0 && v > 7) {
+        p.v *= .785 - abs(p.lat) * .0043;
+        this.crash(.84);
+        p.wall = .53
+      }
+      p.lat = -sign * max(1.9, abs(p.lat) * .45);
+      p.v = max(0, p.v - dt * 45)
+    }
+    p.s += dt * p.v * (1 + clamp(fr.bend * p.x, -.06, .06)) * max(.88, 1 - .45 * (p.lat / max(20, v)) ** 2);
+    p.spin = wrap(p.spin + dt * v / .385, TAU);
+    const driftYaw = car.drift * p.drift * (.38 * p.steer + .19 * Math.sign(p.lat));
+    p.yaw = damp(p.yaw, clamp(atan2(p.lat, max(24, v)) * .79 + driftYaw, -.76, .76), 8.8, dt);
+    p.roll = damp(p.roll, clamp(-.0036 * force - .042 * p.steer, -.075, .075), 7, dt);
+    p.pitch = damp(p.pitch, clamp(accel * .00155, -.034, .02) * clamp(v / 5), 8, dt);
+    if (p.drift > .25 && abs(p.yaw) > .161 && p.v > 12 && p.wall <= 0) {
+      this.combo += dt * p.v * abs(p.yaw) * 23;
+      this.slipTime = .86;
+      this.chain = 1 + min(4, floor(this.combo / 1500)) * .5;
+      p.charge = clamp(p.charge + dt * .082)
+    } else if (this.combo > 0) {
+      this.slipTime -= dt;
+      if (this.slipTime <= 0) this.bank()
+    }
+    this.top = max(this.top, p.v);
+    this.updateOpponents(dt);
+    const g = this.lastGate + 1, at = road.gateAt(g);
+    if (last <= at && p.s >= at && at < road.end - 60) {
+      this.gates++;
+      this.lastGate++;
+      if (Math.sign(p.x || 1) === road.gate(g)) {
+        p.burst = 2.04;
+        this.signal('Surge   2s', 'surge')
+      } else {
+        p.charge = 1;
+        this.signal('Boost full', 'good');
+        this.sound('bonus')
+      }
+    }
+    if (cfg.mode === 1 && this.history.length <= this.elapsed * 10)
+      this.history.push([round(p.s * 10), round(p.x * 100), round(p.yaw * 1000)]);
+    if (p.s >= road.end) this.finish()
+  }
+  finish() {
+    if (this.done) return;
+    this.bank();
+    this.done = true;
+    this.player.boosting = false;
+    this.sound('finish');
+    let value = [this.elapsed, this.elapsed, this.points, this.player.s][cfg.mode];
+    this.personal =
+        !this.previous || (cfg.mode < 2 ? value < this.previous.value : value > this.previous.value);
+    if (this.personal && value > 0) {
+      this.stored = save(bestKey(), {value, car: cfg.car});
+      if (cfg.mode === 1 && this.stored)
+        this.ghostSaved = save('ghost', {data: this.history, key: courseID()})
+    }
+  }
+}
