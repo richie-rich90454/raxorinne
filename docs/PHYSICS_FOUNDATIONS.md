@@ -6,11 +6,15 @@ The simulation uses track distance `s` and lateral distance `x` as planar positi
 
 Each car preset supplies mass, wheelbase, track width, yaw inertia, centre-of-gravity height, wheel radius, engine and brake parameters, and suspension rates. This gives the solver one consistent set of dimensions for load transfer, tire force, yaw response, and contact geometry.
 
+The current Veloce R, Kestrel 90, and Arden LM presets weigh 1,795 kg, 1,664 kg, and 1,313 kg. Their spring, damper, brake, and engine settings were raised with the chassis mass so the cars keep usable launch, cornering, and stopping response.
+
 ## Step order
 
-`src/main.ts` accumulates frame time and advances races in 1/120 second increments. `Race.tick` processes input and gear state, then the player and each opponent call `stepVehiclePhysics`. That function updates steering and assists, wheel/suspension state, drivetrain torque, tire contact, body acceleration, and pose. The race then resolves vehicle contacts and barriers, applies damage and feedback, and checks gates and finish conditions. Rendering interpolates state after simulation.
+`src/main.ts` accumulates frame time and advances races in 1/120 second increments. `Race.tick` processes input and gear state, then the player and each opponent call `stepVehiclePhysics`. That function updates steering and assists, wheel/suspension state, drivetrain torque, tire contact, body acceleration, and pose. The race then resolves vehicle contacts and barriers, applies damage and feedback, reapplies the driving safety envelope, and checks gates and finish conditions. Rendering interpolates state after simulation.
 
-The main loop is the authoritative fixed-step path. `stepVehiclePhysics` also subdivides larger direct calls, up to eight substeps. Rendering does not change the authoritative state.
+The main loop is the authoritative fixed-step path. `stepVehiclePhysics` also subdivides larger direct calls, up to eight substeps. Body-frame velocity derivatives include the yaw-rate coupling terms; acceleration used for suspension load transfer and body pitch/roll excludes those coordinate-only terms. This prevents rotation from inventing extra weight transfer. Rendering does not change the authoritative state.
+
+Every car passes through a driving safety envelope after each physics substep and again after collision resolution. It limits body sideslip to `max(1.6 m/s, |v| × tan(0.24))` and yaw rate to a grip and speed limit clamped between 0.48 and 0.82 rad/s. The limits apply with optional driving assists disabled and to both the player and AI. This is an arcade guardrail against runaway spins, not a promise that every collision or input keeps the car on its intended line.
 
 ## Chassis references
 
@@ -18,4 +22,4 @@ Porsche's 911 GT3 RS materials describe individually controlled adaptive damping
 
 ## Known limits
 
-This is a planar rigid-body approximation with a four-wheel vertical model. It omits chassis flex, full suspension geometry, differential dynamics, tire temperature, and a 3D contact solver. Friction, braking, rolling resistance, and drag intentionally dissipate energy, so tests check bounded behavior and expected losses instead of perfect energy conservation.
+This is a planar rigid-body approximation with a four-wheel vertical model. It omits chassis flex, full suspension geometry, differential dynamics, tire temperature, and a 3D contact solver. The safety envelope is an arcade handling limit, not a promise that a car will stay on the racing line after a severe impact. Friction, braking, rolling resistance, and drag intentionally dissipate energy, so tests check bounded behavior and expected losses instead of perfect energy conservation.

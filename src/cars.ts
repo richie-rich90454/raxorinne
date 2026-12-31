@@ -282,7 +282,7 @@ function carBody(id: number, color: number, stripe: number, wing: boolean, detai
     m.beam([s * 0.546, 0.445, L + 0.047], [s * 0.854, 0.477, L + 0.049], 0.017, 0xbce2f9, LIT);
     m.beam([s * 0.873, 0.455, L + 0.043], [s * 0.908, 0.304, L + 0.045], 0.016, 0xeaffff, LIT);
     m.beam([s * 0.465, 0.503, L + 0.045], [s * 0.919, 0.539, L + 0.04], 0.038, 0xedfdff, LIT);
-    m.beam([s * 0.919, 0.539, L + 0.04], [s * 0.943, 0.709, L - 0.389], 0.047, 0xdfffff, LIT);
+    m.beam([s * 0.919, 0.539, L - 0.025], [s * 0.943, 0.709, L - 0.389], 0.026, 0xdfffff, LIT);
   }
   if (lm) m.tri([0, 1.202, -0.38], [0, 0.906, -2.19], [0, 0.85, -0.38], color, PAINT);
   if (wing) {

@@ -12,6 +12,13 @@ export default tseslint.config(
   },
   ...tseslint.configs.recommended,
   {
+    files: ['tests/**/*.cjs'],
+    rules: {
+      // The simulation harness intentionally uses CommonJS so Node can run it without a transpiler.
+      '@typescript-eslint/no-require-imports': 'off',
+    },
+  },
+  {
     files: ['src/**/*.ts'],
     languageOptions: {
       sourceType: 'script',

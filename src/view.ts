@@ -262,7 +262,10 @@ function rainfall(t: number): void {
 }
 function speedometer(p: Driver, w: number, h: number, scale: number, touch: boolean): void {
   const c = ctx,
-    gearLabel = p.gear === -1 ? 'R' : 'G' + p.gear,
+    reverseSelected = p.gear === -1,
+    reversePending = p.pendingGear === -1 && !reverseSelected,
+    gearLabel = reverseSelected || reversePending ? 'R' : 'G' + p.gear,
+    gearColor = reverseSelected ? '#ff725e' : reversePending ? '#ffbd4a' : acid,
     small = w < 700,
     s = scale * (touch ? 0.83 : 1);
   if (h > w) {
@@ -270,10 +273,20 @@ function speedometer(p: Driver, w: number, h: number, scale: number, touch: bool
     c.translate(18, h - (touch ? 149 : 64));
     panelFade(64, 5, 103);
     label(formatSpeed(p.v), 0, -5, 31, 'white', 'left', true);
-    label(unit() + '   ' + gearLabel, 76, -3, 14, acid);
+    label(unit() + '   ' + gearLabel, 76, -3, 14, gearColor);
     line(0, 18, 151, 5, '#071220bf');
     line(0, 18, p.charge * 151, 5, p.boosting ? cyan : acid);
     label('BOOST', 0, 39, 12);
+    if (reverseSelected || reversePending)
+      label(
+        reversePending ? 'STOPPING FOR REVERSE' : 'REVERSE',
+        76,
+        39,
+        10,
+        gearColor,
+        'center',
+        true,
+      );
     c.restore();
     return;
   }
@@ -293,7 +306,17 @@ function speedometer(p: Driver, w: number, h: number, scale: number, touch: bool
   }
   label(formatSpeed(p.v), -3, -6, 63, 'white', 'center', true);
   label(unit(), 0, 35, 14, '#dae2eb', 'center');
-  label(gearLabel, 0, -58, 19, acid, 'center', true);
+  label(gearLabel, 0, -58, 19, gearColor, 'center', true);
+  if (reverseSelected || reversePending)
+    label(
+      reversePending ? 'STOPPING FOR REVERSE' : 'REVERSE',
+      0,
+      -36,
+      10,
+      gearColor,
+      'center',
+      true,
+    );
   label('BOOST', -91, 75, 13, 'white');
   label(round(p.charge * 100) + '%', 91, 75, 13, p.boosting ? cyan : acid, 'right');
   c.transform(1, 0, -0.23, 1, 21, 0);

@@ -92,6 +92,20 @@ class Replay {
   at: number;
   angle: number;
   rate: number;
+  exporting: boolean;
+  exportError: string;
+  exportMime: string;
+  audioTracks: number;
+  downloadBlob: Blob | null;
+  private recorder: MediaRecorder | null;
+  private videoStream: MediaStream | null;
+  private warmupRecorder: MediaRecorder | null;
+  private warmupTimer: number | null;
+  private videoReady: boolean;
+  private chunks: Blob[];
+  private previousGear: number | null;
+  private previousBoost: boolean;
+  private previousHit: number;
 
   constructor() {
     this.samples = [];
@@ -101,6 +115,78 @@ class Replay {
     this.at = 0;
     this.angle = 0;
     this.rate = 1;
+    this.exporting = false;
+    this.exportError = '';
+    this.exportMime = '';
+    this.audioTracks = 0;
+    this.downloadBlob = null;
+    this.recorder = null;
+    this.videoStream = null;
+    this.warmupRecorder = null;
+    this.warmupTimer = null;
+    this.videoReady = false;
+    this.chunks = [];
+    this.previousGear = null;
+    this.previousBoost = false;
+    this.previousHit = 0;
+  }
+  prepareVideo(): void {
+    if (this.videoStream) return;
+    if (typeof canvas.captureStream !== 'function') {
+      this.videoReady = true;
+      this.exportError = 'This browser cannot capture replay video.';
+      return;
+    }
+    try {
+      this.videoStream = canvas.captureStream(30);
+      if (typeof MediaRecorder === 'undefined') {
+        this.videoReady = true;
+        return;
+      }
+      const stream = this.videoStream,
+        warmup = new MediaRecorder(stream);
+      this.videoReady = false;
+      this.warmupRecorder = warmup;
+      warmup.ondataavailable = () => {};
+      warmup.onstop = () => {
+        this.warmupRecorder = null;
+        this.warmupTimer = null;
+        if (this.videoStream === stream) {
+          this.videoReady = true;
+          if (scene === 'replay') redrawPanel();
+        }
+      };
+      warmup.onerror = () => {
+        this.warmupRecorder = null;
+        this.warmupTimer = null;
+        if (this.videoStream === stream) {
+          this.videoReady = true;
+          if (scene === 'replay') redrawPanel();
+        }
+      };
+      warmup.start(250);
+      this.warmupTimer = window.setTimeout(() => {
+        if (warmup.state === 'recording') warmup.stop();
+      }, 1000);
+    } catch {
+      this.videoReady = true;
+      this.exportError = 'This browser cannot capture replay video.';
+    }
+  }
+  releaseVideo(): void {
+    if (this.exporting) return;
+    if (this.warmupTimer !== null) window.clearTimeout(this.warmupTimer);
+    this.warmupTimer = null;
+    const warmup = this.warmupRecorder;
+    this.warmupRecorder = null;
+    const videoStream = this.videoStream;
+    this.videoStream = null;
+    this.videoReady = false;
+    if (warmup?.state === 'recording') warmup.stop();
+    videoStream?.getTracks().forEach((track) => track.stop());
+  }
+  isVideoReady(): boolean {
+    return this.videoReady;
   }
   push(g: Race): void {
     if (cfg.mode === 3) return;
@@ -128,6 +214,8 @@ class Replay {
         o.damage.rear,
         o.damage.left,
         o.damage.right,
+        o.rpm,
+        o.hit ?? 0,
       ]);
       this.samples.push(sample);
       this.duration = g.elapsed;
@@ -166,12 +254,13 @@ class Replay {
         pitch: at(7),
         lat: 0,
         gear: row[12],
-        rpm: 0.14,
+        rpm: mix(row[18] ?? 0, next[18] ?? 0, interpolation),
         shifting: 0,
         charge: 0.54,
         spin: s / spec.wheelRadius,
         boosting: row[9],
         braking: row[10],
+        hit: mix(row[19] ?? 0, next[19] ?? 0, interpolation),
         burst: 0,
         wall: 0,
         id: j - 1,
@@ -179,14 +268,17 @@ class Replay {
     });
   }
   show(dt: number): void {
+    let reachedEnd = false;
     if (this.running) this.at = min(this.duration, this.at + dt * this.rate);
     if (this.at >= this.duration && this.running) {
       this.running = false;
+      reachedEnd = true;
       redrawPanel();
     }
     const samples = this.sample(this.at),
       p = samples[0];
     if (!p) return;
+    this.playRecordedCues(p);
     const others = samples.slice(1),
       { p: cp, f, u, fr } = pose(p);
     const angle = this.angle;
@@ -225,6 +317,7 @@ class Replay {
     showCar(p);
     for (const o of others) if (abs(o.s - p.s) < 205) showCar(o, o.id);
     render.paint({ eye, target, fov, show: false }, this.at, cp, f);
+    if (reachedEnd && this.exporting) this.stopExport();
     sizeHud();
     ctx?.clearRect(0, 0, innerWidth, innerHeight);
     if (cfg.rain) rainfall(this.at);
@@ -232,6 +325,109 @@ class Replay {
     if (bar) bar.value = String(this.at);
     const nav = ui.querySelector('#replayClock');
     if (nav) nav.textContent = clock(this.at);
+  }
+  private playRecordedCues(p: ReplayCar): void {
+    if (this.previousGear !== null && p.gear !== this.previousGear) sound.cue('shift');
+    if (p.boosting && !this.previousBoost) sound.cue('boost');
+    const hit = p.hit ?? 0;
+    if (hit > 0.2 && this.previousHit <= 0.2) sound.cue('hit');
+    this.previousGear = p.gear;
+    this.previousBoost = p.boosting;
+    this.previousHit = hit;
+  }
+  resetAudio(): void {
+    this.previousGear = null;
+    this.previousBoost = false;
+    this.previousHit = 0;
+  }
+  startExport(): void {
+    if (this.exporting) return;
+    if (this.downloadBlob) {
+      this.download();
+      return;
+    }
+    if (!this.videoReady) {
+      this.exportError = 'Replay video is still preparing. Try again in a moment.';
+      redrawPanel();
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+      this.exportError = 'This browser cannot record a replay video.';
+      redrawPanel();
+      return;
+    }
+    const audio = sound.beginRecording();
+    if (!audio?.getAudioTracks().length) {
+      sound.endRecording();
+      this.exportError =
+        'Replay audio is unavailable. Start the race with sound enabled and try again.';
+      redrawPanel();
+      return;
+    }
+    try {
+      this.prepareVideo();
+      const video = this.videoStream;
+      if (!video?.getVideoTracks().length)
+        throw new Error('The canvas did not create a video track.');
+      const stream = new MediaStream([...video.getVideoTracks(), ...audio.getAudioTracks()]),
+        mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(
+          (type) => MediaRecorder.isTypeSupported(type),
+        ),
+        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      this.chunks = [];
+      this.recorder = recorder;
+      this.exporting = true;
+      this.exportError = '';
+      this.exportMime = recorder.mimeType;
+      this.audioTracks = audio.getAudioTracks().length;
+      this.at = 0;
+      this.rate = 1;
+      this.running = true;
+      this.resetAudio();
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) this.chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        this.exporting = false;
+        this.recorder = null;
+        this.videoStream?.getTracks().forEach((track) => track.stop());
+        this.videoStream = null;
+        this.videoReady = false;
+        sound.endRecording();
+        const blob = new Blob(this.chunks, { type: recorder.mimeType || 'video/webm' });
+        this.downloadBlob = blob.size ? blob : null;
+        if (!this.downloadBlob) this.exportError = 'The replay recording was empty.';
+        this.chunks = [];
+        redrawPanel();
+      };
+      recorder.onerror = () => {
+        this.exportError = 'The replay recording stopped unexpectedly.';
+        this.stopExport();
+      };
+      recorder.start(250);
+      redrawPanel();
+    } catch {
+      this.exporting = false;
+      this.recorder = null;
+      this.videoStream?.getTracks().forEach((track) => track.stop());
+      this.videoStream = null;
+      this.videoReady = false;
+      sound.endRecording();
+      this.exportError = 'The replay could not start recording in this browser.';
+      redrawPanel();
+    }
+  }
+  stopExport(): void {
+    if (this.recorder?.state === 'recording') this.recorder.stop();
+  }
+  download(): void {
+    if (!this.downloadBlob) return;
+    const link = document.createElement('a'),
+      url = URL.createObjectURL(this.downloadBlob);
+    link.href = url;
+    link.download = 'raxorinne-replay.webm';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
   html(): string {
     return (
@@ -249,7 +445,19 @@ class Replay {
       this.rate +
       '×</button><button data-do="viewFilm">' +
       ['Orbit', 'Front', 'Aerial', 'Chase'][this.angle] +
-      '</button></div></div>'
+      '</button><button data-do="downloadFilm"' +
+      (this.exporting || (!this.videoReady && !this.downloadBlob) ? ' disabled' : '') +
+      '>' +
+      (this.exporting
+        ? 'Recording…'
+        : this.downloadBlob
+          ? 'Download replay'
+          : this.videoReady
+            ? 'Export video + audio'
+            : 'Preparing video…') +
+      '</button>' +
+      (this.exportError ? '<small class="hint">' + this.exportError + '</small>' : '') +
+      '</div></div>'
     );
   }
 }
@@ -262,10 +470,14 @@ function showReplay(): void {
   orbit = orbitHeight = 0;
   film.at = 0;
   film.running = true;
+  film.resetAudio();
+  film.prepareVideo();
   redrawPanel();
 }
 function filmButton(cmd: string): void {
   if (cmd === 'exitFilm') {
+    if (film.exporting) film.stopExport();
+    else film.releaseVideo();
     scene = 'results';
     orbit = orbitHeight = 0;
   }
@@ -275,5 +487,6 @@ function filmButton(cmd: string): void {
   }
   if (cmd === 'rateFilm') film.rate = film.rate === 1 ? 2 : film.rate === 2 ? 0.5 : 1;
   if (cmd === 'viewFilm') film.angle = (film.angle + 1) % 4;
+  if (cmd === 'downloadFilm') film.startExport();
   redrawPanel();
 }

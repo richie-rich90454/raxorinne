@@ -80,90 +80,90 @@ const cars: readonly [CarPreset, CarPreset, CarPreset] = [
     class: 'GT',
     v: 85,
     acc: 13.8,
-    grip: 1,
+    grip: 1.14,
     drift: 1,
     paint: 0xffae00,
     desc: 'Balanced mid-engine V8. Quick off the line and stable through long bends.',
-    mass: 1380,
-    wheelbase: 2.62,
+    mass: 1795,
+    wheelbase: 2.78,
     track: 1.62,
     bodyLength: 4.56,
     bodyWidth: 2.18,
     cgHeight: 0.52,
     wheelRadius: 0.385,
-    yawInertia: 2180,
-    peakTorque: 520,
+    yawInertia: 3250,
+    peakTorque: 650,
     idleRpm: 850,
     redline: 7800,
     finalDrive: 3.55,
     gearRatios: [3.18, 2.24, 1.68, 1.32, 1.05, 0.84],
     drive: 'rwd',
     steerAngle: 0.48,
-    brakeTorque: 690,
+    brakeTorque: 897,
     dragArea: 0.82,
     downforceArea: 0.58,
-    springRate: 34_000,
-    damperRate: 4_200,
+    springRate: 44_200,
+    damperRate: 5_460,
   },
   {
     name: 'Kestrel 90',
     class: 'RS',
     v: 78,
     acc: 15.7,
-    grip: 1.16,
+    grip: 1.3,
     drift: 1.32,
     paint: 0xf23550,
     desc: 'Short wheelbase, fast turn-in and a lively rear axle. Built for linking slides.',
-    mass: 1280,
-    wheelbase: 2.47,
+    mass: 1664,
+    wheelbase: 2.54,
     track: 1.58,
     bodyLength: 4.34,
     bodyWidth: 2.16,
     cgHeight: 0.55,
     wheelRadius: 0.385,
-    yawInertia: 1920,
-    peakTorque: 555,
+    yawInertia: 2850,
+    peakTorque: 694,
     idleRpm: 900,
     redline: 8200,
     finalDrive: 3.72,
     gearRatios: [3.31, 2.29, 1.72, 1.36, 1.09, 0.88],
     drive: 'rwd',
     steerAngle: 0.51,
-    brakeTorque: 650,
+    brakeTorque: 845,
     dragArea: 0.76,
     downforceArea: 0.45,
-    springRate: 31_000,
-    damperRate: 3_850,
+    springRate: 40_300,
+    damperRate: 5_005,
   },
   {
     name: 'Arden LM',
     class: 'LM',
     v: 95,
     acc: 12.4,
-    grip: 0.93,
+    grip: 1.08,
     drift: 0.84,
     paint: 0x16d8d3,
     desc: 'Long gearing and a low roofline. Carry speed through corners to make the most of the straights.',
-    mass: 1010,
-    wheelbase: 2.76,
+    mass: 1313,
+    wheelbase: 3.0,
     track: 1.69,
     bodyLength: 4.86,
     bodyWidth: 2.16,
     cgHeight: 0.44,
     wheelRadius: 0.36,
-    yawInertia: 1580,
-    peakTorque: 545,
+    yawInertia: 2350,
+    peakTorque: 681,
     idleRpm: 870,
     redline: 7600,
     finalDrive: 3.48,
     gearRatios: [3.05, 2.11, 1.59, 1.28, 1.02, 0.82],
     drive: 'awd',
     steerAngle: 0.46,
-    brakeTorque: 620,
+    brakeTorque: 806,
     dragArea: 0.72,
     downforceArea: 0.94,
-    springRate: 28_000,
-    damperRate: 3_500,
+    springRate: 36_400,
+    damperRate: 4_550,
   },
 ];
 const courses: readonly [CoursePreset, CoursePreset, CoursePreset] = [
@@ -231,7 +231,7 @@ const defaults: GameConfig = {
   steerCurve: 1,
   vibrate: true,
   time: 0,
-  seed: 'RIVIERA',
+  seed: 'RAXORINNE',
   length: 1,
   difficulty: 1,
   manual: false,
@@ -299,40 +299,85 @@ function isNumberRecord(value: unknown): value is Record<string, number> {
   );
 }
 
+function isNumberInRange(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  integer = false,
+): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= minimum &&
+    value <= maximum &&
+    (!integer || Number.isInteger(value))
+  );
+}
+
 function isGameConfigPatch(value: unknown): value is Partial<GameConfig> {
   if (!isRecord(value)) return false;
   for (const [key, item] of Object.entries(value)) {
     switch (key) {
       case 'car':
+        if (!isNumberInRange(item, 0, cars.length - 1, true)) return false;
+        break;
       case 'mode':
+        if (!isNumberInRange(item, 0, modes.length - 1, true)) return false;
+        break;
       case 'course':
+        if (!isNumberInRange(item, 0, courses.length - 1, true)) return false;
+        break;
       case 'bends':
       case 'terrain':
       case 'flow':
       case 'steerCurve':
       case 'time':
-      case 'length':
       case 'difficulty':
+        if (!isNumberInRange(item, 0, 2, true)) return false;
+        break;
+      case 'length':
+        if (!isNumberInRange(item, 0, lengths.length - 1, true)) return false;
+        break;
+      case 'camera':
+        if (!isNumberInRange(item, 0, 3, true)) return false;
+        break;
+      case 'units':
+        if (!isNumberInRange(item, 0, 1, true)) return false;
+        break;
+      case 'quality':
+        if (!isNumberInRange(item, 0, 2, true)) return false;
+        break;
       case 'assist':
       case 'damage':
       case 'sensitivity':
-      case 'deadzone':
       case 'volume':
-      case 'camera':
-      case 'units':
-      case 'quality':
       case 'shake':
       case 'brakes':
       case 'gearRatio':
       case 'grip':
-        if (typeof item !== 'number' || !Number.isFinite(item)) return false;
+        if (!isNumberInRange(item, 0, 100)) return false;
+        break;
+      case 'deadzone':
+        if (!isNumberInRange(item, 0, 40)) return false;
         break;
       case 'paint':
+        if (
+          !isNumberArray(item) ||
+          item.length !== cars.length ||
+          item.some((paint) => !isNumberInRange(paint, 0, 0xffffff, true))
+        )
+          return false;
+        break;
       case 'stripe':
-        if (!isNumberArray(item)) return false;
+        if (
+          !isNumberArray(item) ||
+          item.length !== cars.length ||
+          item.some((stripe) => !isNumberInRange(stripe, 0, 2, true))
+        )
+          return false;
         break;
       case 'wing':
-        if (!isBooleanArray(item)) return false;
+        if (!isBooleanArray(item) || item.length !== cars.length) return false;
         break;
       case 'cup':
       case 'mirror':
@@ -460,7 +505,7 @@ cfg.seed =
   String(cfg.seed)
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 16) || 'RIVIERA';
+    .slice(0, 16) || 'RAXORINNE';
 function storeSettings(): void {
   save('settings', cup ? { ...cfg, ...cup.base } : cfg);
 }

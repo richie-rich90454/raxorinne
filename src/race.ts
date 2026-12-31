@@ -81,6 +81,23 @@ class Race {
   ghost: GhostSample[] | null;
   rng: () => number;
   personal: boolean;
+  aiContactCount: number;
+  lastAiContact: {
+    a: number;
+    b: number;
+    closingSpeed: number;
+    impulse: number;
+    gap: number;
+    sideGap: number;
+  } | null;
+  finishStandings: {
+    id: number;
+    name: string;
+    place: number;
+    distance: number;
+    speed: number;
+    finished: boolean;
+  }[];
   stored: boolean | undefined = undefined;
   ghostSaved: boolean | undefined = undefined;
   nextTraffic = 0;
@@ -114,16 +131,18 @@ class Race {
     this.ghost = null;
     this.rng = random(road.seed + 377);
     this.personal = false;
+    this.aiContactCount = 0;
+    this.lastAiContact = null;
+    this.finishStandings = [];
     if (cfg.mode === 0)
       for (let i = 0; i < 7; i++) {
-        const o = newDriver(
-          7 + i * 9,
-          itemAt([2, -5.86, 5.93, -1.91, 2.05, -5.91, 2.1], i),
-          i % cars.length,
-        );
+        const pack = floor(i / 2),
+          laneGoal = itemAt([-5.7, 1.9, 5.7, -1.9], pack),
+          o = newDriver(7 + pack * 9 + (i % 2) * 36, laneGoal, i % cars.length);
         const traffic = Object.assign(o, {
           id: i,
-          goal: o.x,
+          goal: laneGoal,
+          laneGoal,
           decide: i * 0.27,
           level: 0,
           hit: 0,
@@ -152,13 +171,17 @@ class Race {
     const a = this.player;
     if (n !== -1 && (n < 1 || n > 6)) return;
     if (a.shifting > 0 || n === a.gear || n === a.pendingGear) return;
-    if ((n === -1 || a.gear === -1) && abs(a.v) > 0.65) {
+    const leavingReverse = a.gear === -1;
+    if ((n === -1 || leavingReverse) && abs(a.v) > 1.4) {
       a.pendingGear = n;
+      this.signal(n === -1 ? 'BRAKING TO REVERSE' : 'BRAKING TO DRIVE', 'good', 1.1);
       return;
     }
     a.gear = n;
     a.pendingGear = 0;
-    a.shifting = 0.146;
+    a.shifting = n === -1 || leavingReverse ? 0.06 : 0.146;
+    if (n === -1) this.signal('REVERSE', 'good', 1.1);
+    else if (leavingReverse) this.signal('DRIVE', 'good', 1.1);
     this.sound('shift');
   }
   aids(): PhysicsAids {
@@ -224,9 +247,27 @@ class Race {
   handleContacts(events: CollisionEvent[]): void {
     for (const event of events) {
       const a = event.a,
-        b = event.b;
-      if (event.impulse < 450 || a.collisionCooldown > 0 || (b && b.collisionCooldown > 0))
+        b = event.b,
+        nonPlayerVehicleContact = Boolean(b && a !== this.player && b !== this.player),
+        cooldownActive = a.collisionCooldown > 0 || Boolean(b && b.collisionCooldown > 0);
+      if (nonPlayerVehicleContact) {
+        this.aiContactCount++;
+        this.lastAiContact = {
+          a: a.id ?? -1,
+          b: b?.id ?? -1,
+          closingSpeed: event.closingSpeed,
+          impulse: event.impulse,
+          gap: b ? b.s - a.s : 0,
+          sideGap: b ? b.x - a.x : 0,
+        };
+      }
+      if (cooldownActive) continue;
+      if (event.closingSpeed < 0.5) continue;
+      if (event.impulse < 450) {
+        a.collisionCooldown = 0.32;
+        if (b) b.collisionCooldown = 0.32;
         continue;
+      }
       const severity = cfg.damage / 100,
         impact = clamp(event.closingSpeed / 18, 0.16, 1);
       a.collisionCooldown = 0.32;
@@ -237,7 +278,8 @@ class Race {
         b.hit = 0.32;
         if (b !== this.player) b.touched = true;
       }
-      if (severity > 0) applyContactDamage(event, severity);
+      if (severity > 0)
+        applyContactDamage(event, severity, event.kind === 'vehicle' ? this.player : undefined);
       if (a === this.player || b === this.player) {
         this.crash(impact);
         const player = a === this.player ? a : b;
@@ -250,17 +292,18 @@ class Race {
     this.nextTraffic = max(this.nextTraffic, this.player.s + 110);
     while (this.nextTraffic < this.player.s + 610 && this.traffic.length < 30) {
       const s = this.nextTraffic,
-        l = floor(this.rng() * 4),
-        v = 20 + this.rng() * 19;
+        l = floor(this.rng() * 2),
+        v = 12 + this.rng() * 9;
       const put = (lane: number, speed: number): void => {
-        if (this.traffic.some((o) => o.lane === lane && abs(s - o.s) < 31)) return;
+        if (this.traffic.some((o) => o.lane === lane && abs(s - o.s) < 120)) return;
         const id = floor(this.rng() * names.length),
           car = id % cars.length,
-          o = newDriver(s, lane * 4.08 - 6.12, car);
+          o = newDriver(s, lane * 9.2 - 4.6, car);
         const traffic = Object.assign(o, {
           v: speed,
           id,
           hit: 0,
+          pace: speed,
           lane,
           aggression: clamp(0.2 + (id % 4) * 0.17 + (cfg.difficulty - 1) * 0.12, 0.08, 0.95),
           caution: clamp(0.23 + ((id + 2) % 4) * 0.11 - (cfg.difficulty - 1) * 0.1, 0.08, 0.9),
@@ -270,8 +313,6 @@ class Race {
         this.traffic.push(traffic);
       };
       put(l, v);
-      if (this.rng() < itemAt([0.19, 0.4, 0.72], cfg.flow))
-        put((l + 1 + floor(2 * this.rng())) % 4, v);
       this.nextTraffic += (54 + this.rng() * 104) * itemAt([1.46, 1, 0.68], cfg.flow);
     }
   }
@@ -286,7 +327,7 @@ class Race {
       yaw: mix(a[2], b[2], t) * 0.001,
     });
   }
-  predict(o: TrafficDriver): void {
+  predict(o: TrafficDriver, plannedGoals?: Map<TrafficDriver, number>): void {
     const v = o.v,
       look = max(14, abs(v) * (0.65 + o.caution * 0.2)),
       far = road.frame(o.s + look),
@@ -296,17 +337,43 @@ class Race {
     let best = Infinity;
     const preferred = clamp(-Math.sign(far.bend) * (0.9 + o.aggression * 1.35), -5.6, 5.6);
     for (const d of options) {
-      let cost = abs(d - o.x) * (0.25 + o.consistency * 0.14) + abs(d - preferred) * 0.12;
+      let cost =
+        abs(d - o.x) * (0.38 + o.consistency * 0.16) +
+        abs(d - (o.goal ?? o.x)) * 0.85 +
+        abs(d - preferred) * 0.045;
       for (const other of [this.player, ...this.traffic])
         if (other !== o) {
           const time = 0.65,
             gap = other.s + other.v * time - (o.s + o.v * time),
-            sideGap = d - (other.x + other.lat * time);
-          if (gap > -7 && gap < 20 && abs(sideGap) < 3.2) {
-            const closing = gap > 0 ? max(0, o.v - other.v) : max(0, other.v - o.v),
-              risk = (1 - abs(gap) / 24) * (1 - abs(sideGap) / 3.2);
-            cost += risk * (2 + o.caution * 13 + closing * 0.19);
-            if (gap > 0 && closing > 2) cost -= risk * o.aggression * 2.4;
+            otherGoal =
+              other === this.player
+                ? other.x
+                : (plannedGoals?.get(other as TrafficDriver) ??
+                  (other as TrafficDriver).goal ??
+                  other.x);
+          const closing = gap > 0 ? max(0, o.v - other.v) : max(0, other.v - o.v);
+          for (const time of [0.35, 0.7, 1.05, 1.4, 1.75]) {
+            const projectedGap = gap + (other.v - o.v) * (time - 0.65),
+              ownProgress = clamp(time * 0.55, 0, 1),
+              otherProgress = clamp(time * 0.55, 0, 1),
+              projectedOwnX =
+                o.x + (d - o.x) * ownProgress + (o.v * sin(o.yaw) + o.lat) * time * 0.55,
+              projectedOtherX =
+                other.x +
+                (otherGoal - other.x) * otherProgress +
+                (other.v * sin(other.yaw) + other.lat) * time * 0.55,
+              projectedSideGap = projectedOwnX - projectedOtherX,
+              ownSpec = itemAt(cars, o.car),
+              otherSpec = itemAt(cars, other.car),
+              sideClearance =
+                ownSpec.bodyWidth * 0.5 +
+                otherSpec.bodyWidth * 0.5 +
+                abs(sin(o.yaw)) * ownSpec.bodyLength * 0.5 +
+                abs(sin(other.yaw)) * otherSpec.bodyLength * 0.5 +
+                1.15,
+              longitudinalRisk = clamp(1 - abs(projectedGap) / 6.2, 0, 1),
+              lateralRisk = clamp(1 - abs(projectedSideGap) / sideClearance, 0, 1);
+            cost += longitudinalRisk * lateralRisk * (58 + o.caution * 24 + closing * 1.1);
           }
         }
       cost += this.rng() * (1 - o.consistency) * 0.5;
@@ -324,20 +391,45 @@ class Race {
       this.nextTraffic = min(this.nextTraffic + dt * min(26, max(0, p.v)), p.s + 650);
       this.spawn();
     }
+    const plannedGoals = new Map(this.traffic.map((o) => [o, o.goal ?? o.x]));
+    const dueForReplan: TrafficDriver[] = [];
+    for (const o of this.traffic) {
+      o.hit = max(0, (o.hit ?? 0) - dt);
+      if (free) {
+        if (o.lane !== undefined) o.goal = o.lane * 9.2 - 4.6;
+        continue;
+      }
+      if (cfg.mode === 0) {
+        if (o.laneGoal !== undefined) o.goal = o.laneGoal;
+        continue;
+      }
+      o.decide = (o.decide ?? 0) - dt;
+      if (o.decide <= 0) dueForReplan.push(o);
+    }
+    if (!free && dueForReplan.length > 0) {
+      for (const o of dueForReplan) {
+        this.predict(o, plannedGoals);
+        plannedGoals.set(o, o.goal ?? o.x);
+        o.decide = mix(0.16, 0.7, o.consistency) + this.rng() * 0.12;
+      }
+    }
     let draft = false;
     for (const o of this.traffic) {
       let gap = o.s - p.s;
-      o.hit = max(0, (o.hit ?? 0) - dt);
-      o.decide = (o.decide ?? 0) - dt;
-      if (o.decide <= 0) {
-        this.predict(o);
-        o.decide = mix(0.16, 0.7, o.consistency) + this.rng() * 0.12;
-      }
       const spec = itemAt(cars, o.car),
+        paceSlot = ((o.id ?? 0) % 7) - 3,
         lookAhead = road.frame(o.s + max(14, abs(o.v) * (0.8 + o.caution * 0.16))),
         surface = road.surfaceAt(o.s, o.x),
         cornerLimit = sqrt(
-          (surface.friction * 9.81 * (0.7 + o.aggression * 0.19)) /
+          (surface.friction *
+            9.81 *
+            (free
+              ? 0.48
+              : clamp(
+                  0.3 + o.aggression * 0.08 + o.consistency * 0.06 + paceSlot * 0.008,
+                  0.26,
+                  0.5,
+                ))) /
             max(0.0008, abs(lookAhead.bend)),
         ),
         suspensionDamage = o.damage.suspension.reduce((sum, value) => sum + value, 0) / 4,
@@ -347,33 +439,70 @@ class Race {
           o.damage.steering * 0.32 +
           suspensionDamage * 0.22 +
           tireDamage * 0.12,
-        cruise = spec.v * (0.8 + o.consistency * 0.11 + o.aggression * 0.06);
+        cruise = free
+          ? (o.pace ?? spec.v * 0.38) *
+            clamp(0.94 + o.consistency * 0.08 + o.aggression * 0.04, 0.92, 1.08)
+          : spec.v *
+            clamp(0.58 + o.consistency * 0.05 + o.aggression * 0.03 + paceSlot * 0.012, 0.55, 0.76);
       let targetSpeed = min(cruise, cornerLimit) * (1 - min(0.24, mechanicalDamage * 0.24));
       for (const other of [p, ...this.traffic]) {
         const ahead = other.s - o.s;
-        if (other !== o && ahead > 0 && ahead < 18 && abs(other.x - o.x) < 3.35) {
-          const safeSpeed = other.v - max(1.2, 3.6 - ahead * 0.12);
-          if (ahead < 8 || abs((o.goal ?? o.x) - other.x) < 2.5)
-            targetSpeed = min(targetSpeed, max(0, safeSpeed));
+        if (other !== o && ahead > 0 && ahead < 100) {
+          const otherGoal = other === p ? other.x : ((other as TrafficDriver).goal ?? other.x),
+            pathGap = abs((o.goal ?? o.x) - otherGoal),
+            closing = max(0, o.v - other.v);
+          if (pathGap < (free ? 3.2 : 5.5)) {
+            if (free) {
+              const safeGap = 24 + closing * 0.85 + (closing * closing) / 16,
+                response = clamp((safeGap + 18 - ahead) / 30),
+                safeSpeed = other.v - max(2.6, closing * 0.9 + 1.8) * response;
+              if (response > 0) targetSpeed = min(targetSpeed, max(0, safeSpeed));
+            } else {
+              const stoppingGap = 24 + closing * 0.7 + (closing * closing) / 14,
+                response = clamp((stoppingGap + 12 - ahead) / max(8, stoppingGap * 0.4)),
+                safeSpeed = other.v - max(2, closing * 0.8 + 1.5) * response;
+              if (response > 0) targetSpeed = min(targetSpeed, max(0, safeSpeed));
+            }
+          }
         }
       }
       const error = (o.goal ?? o.x) - o.x,
         feedForward = atan(spec.wheelbase * lookAhead.bend),
-        pathCorrection = atan2(error, max(6, abs(o.v) * 0.92)),
-        steer = clamp((feedForward + pathCorrection * 1.5 - o.yaw * 0.64) / spec.steerAngle, -1, 1);
-      if (abs(o.v) < 2 && abs(error) > 1.8) o.stuckTime += dt;
+        lateralVelocity = o.v * sin(o.yaw) + o.lat,
+        targetLateralVelocity = clamp(error * 0.72, -4.5, 4.5),
+        targetHeading = Math.asin(
+          clamp(
+            ((targetLateralVelocity - o.lat) / max(6, abs(o.v))) * (o.v < 0 ? -1 : 1),
+            -0.55,
+            0.55,
+          ),
+        ),
+        headingError = atan2(sin(targetHeading - o.yaw), cos(targetHeading - o.yaw)),
+        rawSteer = clamp(
+          (feedForward + headingError * 2.3 - o.yawRate * 0.12) / spec.steerAngle,
+          -1,
+          1,
+        ),
+        steerDirection = o.gear === -1 ? -1 : 1,
+        directedSteer = rawSteer * steerDirection,
+        steer = directedSteer;
+      if (abs(o.v) < 2 && (abs(error) > 1.8 || abs(o.yaw) > 0.8)) o.stuckTime += dt;
       else o.stuckTime = max(0, o.stuckTime - dt * 0.65);
-      if (o.stuckTime > 1.9 && abs(o.v) < 1.4 && o.gear > 0) {
+      if (o.stuckTime > 1.2 && abs(o.v) < 1.4 && o.gear > 0) {
         o.pendingGear = -1;
         o.reverseTime = 0;
       }
       if (o.gear === -1) {
         o.reverseTime += dt;
-        if (o.reverseTime > 0.82) o.pendingGear = 1;
+        if (o.reverseTime > 1.2) o.pendingGear = 1;
       }
       const reversing = o.gear === -1,
-        brakeForTarget = reversing ? 0 : clamp((o.v - targetSpeed - 0.9) * 0.24),
-        gasForTarget = reversing ? 0.42 : clamp((targetSpeed - o.v + 1.1) * 0.28),
+        runoffBrake =
+          cfg.stability && !reversing && abs(o.x) > 5.8 && o.x * lateralVelocity > 0
+            ? clamp((abs(o.x) - 5.8) * 0.2 + abs(lateralVelocity) * 0.055, 0, 0.48)
+            : 0,
+        brakeForTarget = reversing ? 0 : max(runoffBrake, clamp((o.v - targetSpeed - 0.9) * 0.24)),
+        gasForTarget = reversing ? 0.7 : clamp((targetSpeed - o.v + 1.1) * 0.28),
         pending = o.pendingGear !== 0,
         aiInput: InputState = {
           gas: pending ? 0 : gasForTarget,
@@ -385,10 +514,10 @@ class Race {
           back: false,
           reverse: false,
         };
-      if (o.pendingGear && abs(o.v) < 0.65) {
+      if (o.pendingGear && abs(o.v) < 1.4) {
         o.gear = o.pendingGear;
         o.pendingGear = 0;
-        o.shifting = 0.18;
+        o.shifting = 0.08;
       }
       stepVehiclePhysics(o, aiInput, spec, road, this.aids(), dt);
       o.collisionCooldown = max(0, o.collisionCooldown - dt);
@@ -469,10 +598,13 @@ class Race {
     const last = p.s;
     if (I.reverse && !this.reverseHeld) this.shift(p.gear === -1 || p.pendingGear === -1 ? 1 : -1);
     this.reverseHeld = I.reverse;
-    if (p.pendingGear && abs(p.v) < 0.65) {
+    if (p.pendingGear && abs(p.v) < 1.4) {
+      const wasReverse = p.gear === -1;
       p.gear = p.pendingGear;
       p.pendingGear = 0;
-      p.shifting = 0.18;
+      p.shifting = wasReverse || p.gear === -1 ? 0.06 : 0.12;
+      if (p.gear === -1) this.signal('REVERSE', 'good', 1.1);
+      else if (wasReverse) this.signal('DRIVE', 'good', 1.1);
       this.sound('shift');
     }
     p.shifting = max(0, p.shifting - dt);
@@ -486,11 +618,51 @@ class Race {
     const playerInput: InputState = p.pendingGear
       ? { ...I, gas: 0, brake: 1, boost: false, drift: false }
       : I;
-    const wasBoosting = p.boosting;
-    p.steer = damp(p.steer, playerInput.steer, 6 + cfg.sensitivity * 0.138, dt);
-    stepVehiclePhysics(p, { ...playerInput, steer: p.steer }, car, road, this.aids(), dt);
+    const wasBoosting = p.boosting,
+      steeringSpeed = hypot(p.v, p.lat),
+      steeringSurfaceGrip = road.surfaceAt(p.s, p.x).friction * car.grip,
+      countersteering = abs(p.yaw) > 0.18 && playerInput.steer * p.yaw < 0,
+      speedSteeringAuthority = clamp(
+        max(
+          0.2,
+          atan(
+            (steeringSurfaceGrip * 9.81 * car.wheelbase) / max(9, steeringSpeed * steeringSpeed),
+          ) / car.steerAngle,
+        ),
+        0.2,
+        1,
+      ),
+      steeringAuthority =
+        cfg.stability && cfg.mode !== 2 && !playerInput.drift && p.drift <= 0.25
+          ? countersteering
+            ? max(speedSteeringAuthority, 0.65)
+            : speedSteeringAuthority
+          : 1,
+      runoffBrake =
+        cfg.stability &&
+        cfg.mode !== 2 &&
+        !playerInput.drift &&
+        abs(p.x) > 6.8 &&
+        (p.x * (p.v * sin(p.yaw) + p.lat) > 0 || (abs(p.x) > 6.5 && p.x * p.yaw > 0.1))
+          ? clamp(
+              (abs(p.x) - 6.8) * 0.12 +
+                abs(p.v * sin(p.yaw) + p.lat) * 0.01 +
+                max(0, p.x * p.yaw - 0.1) * 0.03,
+              0,
+              0.05,
+            )
+          : 0,
+      assistedInput =
+        runoffBrake > playerInput.brake ? { ...playerInput, brake: runoffBrake } : playerInput;
+    p.steer = damp(
+      p.steer,
+      assistedInput.steer * steeringAuthority,
+      6 + cfg.sensitivity * 0.138,
+      dt,
+    );
+    stepVehiclePhysics(p, { ...assistedInput, steer: p.steer }, car, road, this.aids(), dt);
     if (p.boosting && !wasBoosting) this.sound('boost');
-    p.braking = playerInput.brake > 0.1 || playerInput.drift;
+    p.braking = assistedInput.brake > 0.1 || assistedInput.drift;
     p.rpm = clamp((p.engineRpm - car.idleRpm) / (car.redline - car.idleRpm));
     if (p.drift > 0.25 && abs(p.yaw) > 0.161 && p.v > 12 && p.collisionCooldown <= 0) {
       this.combo += dt * p.v * abs(p.yaw) * 23;
@@ -503,9 +675,13 @@ class Race {
     }
     this.top = max(this.top, p.v);
     this.updateOpponents(dt);
-    const contacts = solveVehicleContacts([p, ...this.traffic], dt),
+    const contacts = solveVehicleContacts([p, ...this.traffic], dt, p),
       barriers = solveTrackBarriers([p, ...this.traffic], road, dt);
     this.handleContacts([...contacts, ...barriers]);
+    for (const driver of [p, ...this.traffic]) {
+      physicsRecoverEdgeDrift(driver, dt);
+      physicsConstrainDrivingState(driver, itemAt(cars, driver.car), road);
+    }
     const g = this.lastGate + 1,
       at = road.gateAt(g);
     if (last <= at && p.s >= at && at < road.end - 60) {
@@ -526,6 +702,21 @@ class Race {
   }
   finish(): void {
     if (this.done) return;
+    if (cfg.mode === 0) {
+      const order = [
+        ...this.traffic.map((driver) => ({ id: driver.id, driver })),
+        { id: 7, driver: this.player },
+      ].sort((a, b) => b.driver.s - a.driver.s);
+      this.finishStandings = order.map(({ id, driver }, index) => ({
+        id,
+        name: id === 7 ? 'YOU' : (names[id] ?? 'RIVAL'),
+        place: index + 1,
+        distance: max(0, road.end - driver.s),
+        speed: driver.v,
+        finished: driver.s >= road.end,
+      }));
+      this.rank = this.finishStandings.find((standing) => standing.id === 7)?.place ?? this.rank;
+    }
     this.bank();
     this.done = true;
     this.player.boosting = false;

@@ -36,12 +36,20 @@ jobs:
       - name: Run browser smoke tests
         run: pnpm test:browser
 
-      - name: Upload home screen capture
+      - name: Verify offline replay audio and download
+        run: pnpm test:replay
+
+      - name: Verify production driving feel
+        run: pnpm test:driving
+
+      - name: Upload gameplay and replay captures
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: raxorinne-home-screen
-          path: test-results/**/*.png
+          name: raxorinne-gameplay-and-replay
+          path: |
+            test-results/**/*.png
+            test-results/replay-export/**
           if-no-files-found: error
           retention-days: 7
 

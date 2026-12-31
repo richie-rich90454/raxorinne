@@ -1,22 +1,26 @@
+import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+
+const installedBrowser =
+  process.env.CHROME_PATH ||
+  [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  ].find(existsSync);
 
 export default defineConfig({
   testDir: './tests/browser',
-  fullyParallel: true,
-  workers: process.env.CI ? 1 : undefined,
+  outputDir: './test-results/browser',
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: 'http://127.0.0.1:4187',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     ...devices['Desktop Chrome'],
-  },
-  webServer: {
-    command: 'pnpm run build && pnpm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 30_000,
+    ...(installedBrowser ? { launchOptions: { executablePath: installedBrowser } } : {}),
   },
 });

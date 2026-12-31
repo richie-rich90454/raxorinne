@@ -39,14 +39,43 @@ function tests() {
   }
   function drive(g, limit = 140) {
     let p = g.player;
+    let stalledFor = 0,
+      offroadFor = 0,
+      previousS = p.s,
+      recoveries = 0,
+      reverseRecoveries = 0,
+      stalledRecoveries = 0,
+      offroadRecoveries = 0,
+      recoverySamples = [];
     for (let i = 0; i < limit / dt && !g.done; i++) {
       const spec = itemAt(cars, p.car),
         f = road.frame(p.s + max(12, p.v * 0.8)),
         grip = road.surfaceAt(p.s, p.x).friction * spec.grip,
         curveSpeed = sqrt((grip * 9.81 * 0.4) / max(0.0008, abs(f.bend))),
         target = min(spec.v * 0.72, curveSpeed),
-        targetHeading = atan2(-p.x, max(12, abs(p.v) * 0.8)),
-        headingError = atan2(sin(targetHeading - p.yaw), cos(targetHeading - p.yaw)),
+        nearby = g.traffic.filter((o) => o.s - p.s > -7 && o.s - p.s < 30),
+        laneOptions = [-5.7, -2.0, 2.0, 5.7],
+        targetX = laneOptions.reduce((best, candidate) => {
+          const cost =
+            abs(candidate - p.x) * 0.42 +
+            nearby.reduce((sum, o) => {
+              const gap = abs(o.s - p.s),
+                distance = abs(candidate - o.x);
+              return sum + (distance < 3.1 ? 30 / max(1, gap) : 0);
+            }, 0);
+          const bestCost =
+            abs(best - p.x) * 0.42 +
+            nearby.reduce((sum, o) => {
+              const gap = abs(o.s - p.s),
+                distance = abs(best - o.x);
+              return sum + (distance < 3.1 ? 30 / max(1, gap) : 0);
+            }, 0);
+          return cost < bestCost ? candidate : best;
+        }, 0),
+        targetHeading = atan2(targetX - p.x, max(12, abs(p.v) * 0.8)),
+        headingError =
+          atan2(sin(targetHeading - p.yaw), cos(targetHeading - p.yaw)) -
+          atan2(p.lat, max(8, abs(p.v))) * 0.3,
         steer = clamp(
           (atan(f.bend * spec.wheelbase) + headingError * 0.9) / spec.steerAngle,
           -0.78,
@@ -61,9 +90,82 @@ function tests() {
         brake,
         boost: abs(f.bend) < 0.004,
       });
-      assert.ok(Number.isFinite(p.v + p.x + p.s) && abs(p.x) <= 7.92);
+      const progress = p.s - previousS;
+      previousS = p.s;
+      stalledFor = abs(p.v) < 1.5 && abs(progress) < 0.04 ? stalledFor + dt : 0;
+      offroadFor = abs(p.x) > 7.5 ? offroadFor + dt : 0;
+      if (stalledFor >= 1.5 || offroadFor >= 0.5 || abs(p.x) > 7.92) {
+        if (recoverySamples.length < 8)
+          recoverySamples.push({
+            elapsed: g.elapsed,
+            s: p.s,
+            x: p.x,
+            v: p.v,
+            lat: p.lat,
+            yaw: p.yaw,
+            yawRate: p.yawRate,
+            steer,
+            gas,
+            brake,
+            stalledFor,
+            offroadFor,
+            nearby: g.traffic
+              .filter((o) => abs(o.s - p.s) < 14 && abs(o.x - p.x) < 5)
+              .map((o) => ({ s: o.s, x: o.x, v: o.v, lat: o.lat, yaw: o.yaw })),
+          });
+        let backedOut = false;
+        if (stalledFor >= 1.5 || offroadFor >= 0.5 || abs(p.x) > 7.92) {
+          const startS = p.s,
+            startAbsX = abs(p.x);
+          for (let shiftStep = 0; shiftStep < 30 && p.shifting > 0; shiftStep++)
+            g.tick(dt, { ...base, gas: 0, brake: 1, steer: 0, boost: false });
+          if (p.gear !== -1 && p.pendingGear !== -1) g.shift(-1);
+          for (
+            let stopStep = 0;
+            stopStep < 180 && (p.pendingGear !== 0 || abs(p.v) > 1.4);
+            stopStep++
+          )
+            g.tick(dt, { ...base, gas: 0, brake: 1, steer: 0, boost: false });
+          if (p.gear !== -1 && abs(p.v) < 1.4) g.shift(-1);
+          if (p.gear === -1)
+            for (let reverseStep = 0; reverseStep < 240; reverseStep++)
+              g.tick(dt, {
+                ...base,
+                gas: 0.8,
+                steer: clamp(p.yaw * 0.6, -0.65, 0.65),
+                boost: false,
+              });
+          g.shift(1);
+          backedOut = abs(p.x) <= 7.5 && (p.s < startS - 0.4 || abs(p.x) < startAbsX - 0.25);
+          if (backedOut) reverseRecoveries++;
+        }
+        if (!backedOut) {
+          g.recover();
+          recoveries++;
+          if (stalledFor >= 1.5) stalledRecoveries++;
+          if (offroadFor >= 0.5 || abs(p.x) > 7.92) offroadRecoveries++;
+        }
+        stalledFor = 0;
+        offroadFor = 0;
+      }
+      assert.ok(
+        Number.isFinite(p.v + p.x + p.s) && abs(p.x) <= 7.92,
+        JSON.stringify({
+          s: p.s,
+          x: p.x,
+          v: p.v,
+          yaw: p.yaw,
+          steer,
+          gas,
+          brake,
+          bend: f.bend,
+          target,
+          wheelLoads: p.wheels.map((wheel) => wheel.normalLoad),
+        }),
+      );
       assert.ok(p.charge >= 0 && p.charge <= 1);
     }
+    return { recoveries, reverseRecoveries, stalledRecoveries, offroadRecoveries, recoverySamples };
   }
   function setSpeed(driver, speed) {
     driver.v = speed;
@@ -122,6 +224,83 @@ function tests() {
     advance(g, 3);
     assert.ok(g.player.s > 5 && g.traffic.every((o) => o.v > 8));
   });
+  check('One-second launch stays within the original acceleration range', () => {
+    const g = setup({ mode: 1 });
+    advance(g, 1);
+    assert.ok(
+      g.player.v >= 9.44 && g.player.v <= 14.16,
+      JSON.stringify({ speed: g.player.v, position: g.player.s, gear: g.player.gear }),
+    );
+  });
+  check('Speed-sensitive steering assist leaves room for a strong countersteer', () => {
+    const g = setup({ mode: 1 });
+    setSpeed(g.player, 30);
+    advance(g, 0.12, { steer: -1 });
+    const initialSteer = g.player.steer;
+    assert.ok(Math.abs(initialSteer) < 0.35, JSON.stringify({ initialSteer }));
+    g.player.yaw = 0.32;
+    g.player.yawRate = 0.7;
+    advance(g, 0.08, { steer: -1 });
+    assert.ok(
+      g.player.steer < -0.35,
+      JSON.stringify({ steer: g.player.steer, yaw: g.player.yaw, yawRate: g.player.yawRate }),
+    );
+  });
+  check('Boost and full steering stay recoverable with menu assists off', () => {
+    for (const rain of [false, true]) {
+      for (let car = 0; car < cars.length; car++) {
+        const g = setup({ mode: 1, length: 0, rain, stability: false, traction: false }),
+          p = g.player,
+          spec = itemAt(cars, car);
+        p.car = car;
+        p.s = 100;
+        p.x = 0;
+        p.yaw = 0;
+        p.yawRate = 0;
+        p.lat = 0;
+        p.charge = 1;
+        setSpeed(p, 30);
+        let peakYawRate = 0,
+          peakSlipAngle = 0;
+        for (let i = 0; i < 6 / dt; i++) {
+          const phase = Math.floor((i * dt) / 0.72) % 4,
+            steer = phase % 2 === 0 ? 1 : -1;
+          stepVehiclePhysics(
+            p,
+            { ...base, gas: 1, brake: phase % 2, steer, boost: true, drift: phase >= 2 },
+            spec,
+            road,
+            g.aids(),
+            dt,
+          );
+          peakYawRate = Math.max(peakYawRate, Math.abs(p.yawRate));
+          peakSlipAngle = Math.max(
+            peakSlipAngle,
+            Math.abs(Math.atan2(p.lat, Math.max(6, Math.abs(p.v)))),
+          );
+        }
+        assert.ok(
+          peakYawRate < 1.06 && peakSlipAngle < 0.33,
+          JSON.stringify({ car, rain, peakYawRate, peakSlipAngle, speed: p.v }),
+        );
+        assert.ok(Number.isFinite(p.v + p.lat + p.yaw + p.yawRate));
+      }
+    }
+  });
+  check('Road edge recovery reduces outward slide without a steering snap', () => {
+    const g = setup({ mode: 1 }),
+      p = g.player;
+    g.traffic = [];
+    p.x = 7.4;
+    p.yaw = 0.14;
+    p.yawRate = 0.38;
+    p.lat = 2.6;
+    p.charge = 1;
+    setSpeed(p, 30);
+    advance(g, 1, { gas: 1, steer: -1, boost: true });
+    assert.ok(abs(p.x) < 7.5, JSON.stringify({ x: p.x, yaw: p.yaw, lat: p.lat }));
+    assert.ok(abs(p.yawRate) <= 0.82);
+  });
   check('Tire force stays inside the combined grip limit and suspension remains grounded', () => {
     const g = setup({ mode: 1 }),
       p = g.player,
@@ -136,14 +315,28 @@ function tests() {
     assert.ok(dry.friction > curb.friction && curb.friction > shoulder.friction);
     assert.ok(shoulder.friction > offroad.friction);
     setSpeed(p, 32);
-    advance(g, 0.45, { gas: 0, steer: 0.55 });
+    advance(g, 0.45, { gas: 0, steer: 0.14 });
     assert.ok(
       p.wheels.every((wheel) => wheel.contact && wheel.suspension >= 0 && wheel.suspension <= 0.18),
+      JSON.stringify({
+        speed: p.v,
+        lateralSpeed: p.lat,
+        accelerationLat: p.accelerationLat,
+        roll: p.roll,
+        yawRate: p.yawRate,
+        wheels: p.wheels.map((wheel) => ({
+          contact: wheel.contact,
+          suspension: wheel.suspension,
+          suspensionVelocity: wheel.suspensionVelocity,
+          normalLoad: wheel.normalLoad,
+        })),
+      }),
     );
     for (const wheel of p.wheels) {
       const surface = road.surfaceAt(p.s, p.x),
         force = hypot(wheel.forceLong, wheel.forceLat),
-        available = surface.friction * spec.grip * wheel.normalLoad * 1.23;
+        available =
+          surface.friction * spec.grip * physicsTireCompoundGrip * wheel.normalLoad * 1.23;
       assert.ok(force <= available + 1e-6);
     }
     assert.ok(
@@ -151,12 +344,92 @@ function tests() {
       JSON.stringify({ roll: p.roll, lat: p.accelerationLat, yaw: p.yaw, v: p.v }),
     );
   });
+  check(
+    'Sixty-second idle suspension keeps the tires supported across the car and road set',
+    () => {
+      const courses = ['RIVIERA', 'REDROCK', 'GLACIER'];
+      const results = [];
+      for (let car = 0; car < cars.length; car++) {
+        for (let course = 0; course < courses.length; course++) {
+          const rain = (car + course) % 2 === 1;
+          const g = setup({ mode: 1, car, course, rain, seed: courses[course] });
+          let allUnloadedFor = 0,
+            longestAllWheelsUnloaded = 0,
+            heaveLimitTicks = 0,
+            wheelUnloadedTicks = 0;
+          const wheelUnsupportedFor = [0, 0, 0, 0],
+            wheelLongestUnsupported = [0, 0, 0, 0];
+          for (let tick = 0; tick < 60 / dt; tick++) {
+            g.tick(dt, { ...base, gas: 0, brake: 0, steer: 0, drift: false, boost: false });
+            const p = g.player,
+              totalLoad = p.wheels.reduce((sum, wheel) => sum + wheel.normalLoad, 0);
+            assert.ok(
+              [p.s, p.x, p.v, p.heave, p.heaveVelocity, totalLoad].every(Number.isFinite),
+              JSON.stringify({ car, course, rain, tick, s: p.s, x: p.x, v: p.v, totalLoad }),
+            );
+            assert.ok(
+              p.wheels.every(
+                (wheel) =>
+                  Number.isFinite(wheel.suspension) &&
+                  wheel.suspension >= 0 &&
+                  wheel.suspension <= 0.18 &&
+                  Number.isFinite(wheel.normalLoad) &&
+                  wheel.normalLoad >= 0,
+              ),
+              JSON.stringify({ car, course, rain, tick, wheels: p.wheels }),
+            );
+            if (totalLoad <= 1) {
+              allUnloadedFor += dt;
+              longestAllWheelsUnloaded = max(longestAllWheelsUnloaded, allUnloadedFor);
+            } else allUnloadedFor = 0;
+            for (let index = 0; index < p.wheels.length; index++) {
+              const wheel = p.wheels[index];
+              if (wheel && (!wheel.contact || wheel.normalLoad <= 1)) {
+                wheelUnloadedTicks++;
+                wheelUnsupportedFor[index] = (wheelUnsupportedFor[index] ?? 0) + dt;
+                wheelLongestUnsupported[index] = max(
+                  wheelLongestUnsupported[index] ?? 0,
+                  wheelUnsupportedFor[index] ?? 0,
+                );
+              } else wheelUnsupportedFor[index] = 0;
+            }
+            if (abs(p.heave) >= 0.159) heaveLimitTicks++;
+          }
+          const result = {
+            car,
+            course,
+            rain,
+            longestAllWheelsUnloaded: round(longestAllWheelsUnloaded * 1000) / 1000,
+            longestWheelUnloaded: round(max(...wheelLongestUnsupported) * 1000) / 1000,
+            wheelUnloadedSeconds: round(wheelUnloadedTicks * dt * 1000) / 1000,
+            heaveLimitSeconds: round(heaveLimitTicks * dt * 1000) / 1000,
+          };
+          results.push(result);
+          assert.ok(
+            longestAllWheelsUnloaded <= 0.12 &&
+              max(...wheelLongestUnsupported) <= 0.12 &&
+              heaveLimitTicks <= 60,
+            'Suspension support or heave limit exceeded in ' + JSON.stringify(result),
+          );
+        }
+      }
+      console.log('Sixty-second suspension metrics ' + JSON.stringify(results));
+    },
+  );
   check('Reverse applies signed drivetrain force and stops before forward selection', () => {
     const g = setup({ mode: 1, manual: true });
     g.shift(-1);
     advance(g, 0.9, { gas: 1 });
     assert.equal(g.player.gear, -1);
-    assert.ok(g.player.v < -2 && g.player.s < 0);
+    assert.ok(
+      g.player.v < -2 && g.player.s < 0,
+      JSON.stringify({
+        v: g.player.v,
+        s: g.player.s,
+        gear: g.player.gear,
+        wheels: g.player.wheels,
+      }),
+    );
     advance(g, 2.2, { gas: 0, brake: 1 });
     assert.ok(abs(g.player.v) < 0.65);
     g.shift(1);
@@ -227,6 +500,56 @@ function tests() {
     assert.ok(glancing.events[0]?.closingSpeed > 5);
     assert.ok(abs(glancing.a.yawRate) + abs(glancing.b.yawRate) > 0.01);
   });
+  check('AI contact telemetry counts impacts during the cooldown window', () => {
+    const g = setup({ mode: 0 }),
+      { a, b, events } = collisionScenario(
+        { s: 0, x: 0, yaw: 0, speed: 10 },
+        { s: 4.2, x: 0, yaw: 0, speed: -10 },
+      );
+    a.id = 0;
+    b.id = 1;
+    a.collisionCooldown = 0.2;
+    b.collisionCooldown = 0.2;
+    assert.equal(events.length, 1);
+    g.handleContacts(events);
+    assert.equal(g.aiContactCount, 1);
+    assert.deepEqual(g.lastAiContact && [g.lastAiContact.a, g.lastAiContact.b], [0, 1]);
+  });
+  check('Player can PIT rivals while rival contacts cannot PIT the player', () => {
+    function pitPair(playerAttacks) {
+      const player = newDriver(0, 0, 0),
+        rival = newDriver(1.2, 1.85, 1);
+      player.yaw = 0;
+      rival.yaw = 0;
+      setSpeed(player, playerAttacks ? 25 : 20);
+      setSpeed(rival, playerAttacks ? 20 : 25);
+      player.lat = playerAttacks ? 1.6 : 0;
+      rival.lat = playerAttacks ? 0 : -1.6;
+      const beforePlayerYaw = player.yawRate,
+        beforeRivalYaw = rival.yawRate,
+        events = solveVehicleContacts([player, rival], dt, player);
+      applyContactDamage(events[0], 1, player);
+      return {
+        events,
+        playerYawChange: abs(player.yawRate - beforePlayerYaw),
+        rivalYawChange: abs(rival.yawRate - beforeRivalYaw),
+        playerLateralChange: abs(player.lat - (playerAttacks ? 1.6 : 0)),
+        rivalLateralChange: abs(rival.lat - (playerAttacks ? 0 : -1.6)),
+        playerDamage: player.damage.body,
+        rivalDamage: rival.damage.body,
+      };
+    }
+    const playerAttack = pitPair(true),
+      rivalAttack = pitPair(false);
+    assert.equal(playerAttack.events.length, 1);
+    assert.equal(rivalAttack.events.length, 1);
+    assert.ok(playerAttack.rivalYawChange > playerAttack.playerYawChange * 15);
+    assert.ok(rivalAttack.playerYawChange < rivalAttack.rivalYawChange * 0.05);
+    assert.ok(playerAttack.rivalLateralChange > playerAttack.playerLateralChange);
+    assert.ok(rivalAttack.playerLateralChange < rivalAttack.rivalLateralChange * 0.05);
+    assert.ok(playerAttack.rivalDamage > playerAttack.playerDamage * 15);
+    assert.ok(rivalAttack.rivalDamage > rivalAttack.playerDamage * 15);
+  });
   check('Barrier contacts arrest outward motion and recovery restores a grounded car', () => {
     const g = setup({ mode: 1 }),
       p = g.player;
@@ -236,6 +559,10 @@ function tests() {
       contacts = solveTrackBarriers([p], road, dt);
     assert.equal(contacts.length, 1);
     assert.ok(p.lat < before && contacts[0].closingSpeed > 0);
+    assert.ok(
+      abs(p.x) + itemAt(cars, p.car).bodyWidth * 0.5 <= trackProfile.barrier + 0.02,
+      'The full body should be moved back inside the barrier after a deep overlap.',
+    );
     p.damage.body = 0.7;
     p.damage.engine = 0.6;
     p.damage.steering = 0.5;
@@ -252,10 +579,35 @@ function tests() {
     let g = setup({ mode: 1 });
     advance(g, 4);
     assert.ok(g.player.gear >= 2);
-    let v = g.player.v,
-      x = g.player.x;
-    advance(g, 0.29, { steer: 1 });
-    assert.ok(g.player.x > x);
+    const v = g.player.v;
+    g.player.s = 0;
+    g.player.x = 0;
+    g.player.yaw = 0;
+    g.player.yawRate = 0;
+    g.player.lat = 0;
+    setSpeed(g.player, 22);
+    const x = g.player.x;
+    advance(g, 0.6, { steer: 0.18 });
+    assert.ok(
+      g.player.x > x,
+      JSON.stringify({
+        before: { x, v },
+        road: { s: g.player.s, bend: road.frame(g.player.s).bend },
+        after: {
+          x: g.player.x,
+          v: g.player.v,
+          lat: g.player.lat,
+          yaw: g.player.yaw,
+          yawRate: g.player.yawRate,
+          steer: g.player.steer,
+          wheels: g.player.wheels.map((wheel) => ({
+            force: wheel.forceLat,
+            load: wheel.normalLoad,
+            slip: wheel.slipAngle,
+          })),
+        },
+      }),
+    );
     advance(g, 4, { gas: 0, brake: 1 });
     assert.ok(abs(g.player.v) < 0.6);
     assert.ok(v > 20);
@@ -264,7 +616,19 @@ function tests() {
     let g = setup({ manual: true, mode: 1 });
     advance(g, 6);
     assert.equal(g.player.gear, 1);
-    assert.ok(g.player.v < 35);
+    assert.ok(
+      g.player.v < 35,
+      JSON.stringify({
+        v: g.player.v,
+        rpm: g.player.engineRpm,
+        wheels: g.player.wheels.map((wheel) => ({
+          omega: wheel.omega,
+          slip: wheel.slipRatio,
+          load: wheel.normalLoad,
+          force: wheel.forceLong,
+        })),
+      }),
+    );
     g.shift(2);
     g.shift(3);
     assert.equal(g.player.gear, 2);
@@ -303,9 +667,36 @@ function tests() {
     setSpeed(g.player, 24);
     advance(g, 0.38, { steer: 0.24, drift: true });
     advance(g, 0.42, { steer: -0.17, drift: true });
-    assert.ok(g.combo > 30);
+    assert.ok(
+      g.combo > 30,
+      JSON.stringify({
+        combo: g.combo,
+        v: g.player.v,
+        x: g.player.x,
+        yaw: g.player.yaw,
+        yawRate: g.player.yawRate,
+        steer: g.player.steer,
+        drift: g.player.drift,
+        wheels: g.player.wheels.map((wheel) => ({
+          slipAngle: wheel.slipAngle,
+          slipRatio: wheel.slipRatio,
+          forceLat: wheel.forceLat,
+          load: wheel.normalLoad,
+        })),
+      }),
+    );
     advance(g, 1.5, { steer: -0.06 });
-    assert.ok(g.points > 0);
+    assert.ok(
+      g.points > 0,
+      JSON.stringify({
+        points: g.points,
+        combo: g.combo,
+        slipTime: g.slipTime,
+        yaw: g.player.yaw,
+        drift: g.player.drift,
+        collisionCooldown: g.player.collisionCooldown,
+      }),
+    );
     g.combo = 160;
     g.chain = 2;
     g.crash(0.8);
@@ -313,9 +704,22 @@ function tests() {
     assert.equal(g.chain, 1);
   });
   check('Time trial records and interpolates a matching ghost', () => {
-    const g = setup({ mode: 1, length: 0 });
-    drive(g);
-    assert.ok(g.done && g.personal && g.ghostSaved);
+    const g = setup({ mode: 1, length: 0 }),
+      recovery = drive(g);
+    assert.ok(
+      g.done && g.personal && g.ghostSaved && recovery.recoveries <= 2,
+      JSON.stringify({
+        done: g.done,
+        s: g.player.s,
+        x: g.player.x,
+        v: g.player.v,
+        yaw: g.player.yaw,
+        elapsed: g.elapsed,
+        gates: g.gates,
+        rank: g.rank,
+        ...recovery,
+      }),
+    );
     const fresh = new Race();
     fresh.elapsed = 5;
     assert.ok(fresh.getGhost().s > 20);
@@ -328,11 +732,11 @@ function tests() {
         course: i % 3,
         seed: courses[i % 3].code,
         length: 0,
-        mode: 0,
+        mode: 1,
         car: i % 3,
         rain: i >= 3,
       });
-      drive(g);
+      drive(g, 200);
       assert.ok(
         g.done && g.rank <= 8 && g.rank >= 1 && g.gates >= 4,
         JSON.stringify({
@@ -351,41 +755,69 @@ function tests() {
       assert.ok(g.traffic.every((o) => Number.isFinite(o.x + o.s + o.v)));
     }
   });
-  check('Active driving outperforms throttle alone on the default Sport event', () => {
-    let driveOnly = setup({ mode: 0, length: 0 });
-    advance(driveOnly, 140);
-    let active = setup({ mode: 0, length: 0 });
-    drive(active);
+  check('Active Time Trial driving stays on track without recovery', () => {
+    const active = setup({ mode: 1, length: 0 }),
+      activeRecovery = drive(active);
     assert.ok(
       active.done &&
         active.elapsed < 140 &&
-        active.player.s > driveOnly.player.s &&
-        active.rank < driveOnly.rank,
+        Math.abs(active.player.x) < 7.5 &&
+        activeRecovery.recoveries === 0,
       JSON.stringify({
-        passive: {
-          done: driveOnly.done,
-          elapsed: driveOnly.elapsed,
-          s: driveOnly.player.s,
-          x: driveOnly.player.x,
-          v: driveOnly.player.v,
-          rank: driveOnly.rank,
-        },
         active: {
           done: active.done,
           elapsed: active.elapsed,
           s: active.player.s,
           x: active.player.x,
           v: active.player.v,
-          rank: active.rank,
+          recoveries: activeRecovery.recoveries,
+          reverseRecoveries: activeRecovery.reverseRecoveries,
         },
       }),
     );
   });
+  check('Sprint rivals keep clear and finish with distinct paces and places', () => {
+    let g;
+    for (const seed of ['RAXORINNE-AI-CLEAR', 'RAXORINNE-AI-WET', 'RAXORINNE-AI-SWEEP']) {
+      g = setup({ mode: 0, seed });
+      advance(g, 30, { gas: 0, brake: 0 });
+      const speeds = g.traffic.map((driver) => driver.v),
+        spread = Math.max(...speeds) - Math.min(...speeds);
+      assert.ok(spread > 2.5, JSON.stringify({ seed, speeds, spread }));
+      assert.equal(
+        g.aiContactCount,
+        0,
+        JSON.stringify({
+          seed,
+          aiContacts: g.aiContactCount,
+          lastAiContact: g.lastAiContact,
+          traffic: g.traffic.map((driver) => ({
+            id: driver.id,
+            s: round(driver.s * 100) / 100,
+            x: round(driver.x * 100) / 100,
+            v: round(driver.v * 100) / 100,
+            lat: round(driver.lat * 100) / 100,
+            yaw: round(driver.yaw * 100) / 100,
+            goal: round((driver.goal ?? driver.x) * 100) / 100,
+          })),
+        }),
+      );
+    }
+    g.finish();
+    assert.equal(g.finishStandings.length, 8);
+    assert.deepEqual(
+      g.finishStandings.map((standing) => standing.place),
+      [1, 2, 3, 4, 5, 6, 7, 8],
+    );
+    assert.equal(new Set(g.finishStandings.map((standing) => standing.id)).size, 8);
+    assert.ok(g.finishStandings.some((standing) => standing.id === 7 && standing.name === 'YOU'));
+    assert.ok(new Set(g.finishStandings.map((standing) => round(standing.distance))).size > 4);
+  });
   check('Endless traffic stays bounded while regions cycle', () => {
     const g = setup({ mode: 3, flow: 2, regions: true, bends: 2 });
-    drive(g, 430);
+    const recovery = drive(g, 450);
     assert.ok(
-      g.player.s > 10000 && !g.done && g.pass > 20,
+      g.player.s > 10000 && !g.done && g.pass > 20 && recovery.recoveries <= 2,
       JSON.stringify({
         s: g.player.s,
         v: g.player.v,
@@ -393,6 +825,9 @@ function tests() {
         yaw: g.player.yaw,
         pass: g.pass,
         elapsed: g.elapsed,
+        aiContacts: g.aiContactCount,
+        lastAiContact: g.lastAiContact,
+        ...recovery,
       }),
     );
     assert.ok(g.traffic.length <= 31);

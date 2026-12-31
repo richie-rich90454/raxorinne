@@ -281,7 +281,7 @@ function eventOptions(): string {
     row(
       'Route seed',
       '<div class="tools" style="flex-wrap:nowrap"><input type="text" maxlength="16" spellcheck="false" value="' +
-        cfg.seed +
+        cfg.seed.toLowerCase() +
         '" aria-label="Route seed" id="seed"><button class="shuffle" data-do="shuffle" title="Generate a different route" aria-label="Generate a different route">' +
         icon('dice') +
         '</button></div>',
@@ -350,14 +350,17 @@ function garageOptions(): string {
 }
 function controlOptions(): string {
   return (
+    heading('Realistic physics') +
+    toggle('abs', 'Anti-lock braking (ABS)') +
+    toggle('traction', 'Traction control') +
+    toggle('stability', 'Stability control') +
+    slider('assist', 'Cornering assist') +
+    '<p class="hint">Change each driving aid independently. Tire grip, suspension, surface grip, and collision forces stay active when an aid is off.</p>' +
+    heading('Input and transmission') +
     toggle('manual', 'Manual gears') +
     toggle('auto', 'Auto accelerate') +
     toggle('touch', 'Always show touch') +
     slider('sensitivity', 'Steering response') +
-    slider('assist', 'Corner assist') +
-    toggle('abs', 'Anti-lock brakes') +
-    toggle('traction', 'Traction control') +
-    toggle('stability', 'Stability control') +
     slider('deadzone', 'Stick dead zone', 0, 40) +
     select('steerCurve', 'Stick response', ['Linear', 'Progressive', 'Fine control']) +
     toggle('vibrate', 'Gamepad vibration') +
@@ -397,7 +400,7 @@ function controlOptions(): string {
         );
       })
       .join('') +
-    '<p class="hint">Esc pauses. V toggles reverse after the car slows down. The right Shift key also boosts. Tap the handbrake as you turn to slide, then ease off and straighten up to bank points.</p><button class="mini" data-do="resetInput">Restore controls</button>'
+    '<p class="hint">Esc pauses. R selects reverse; hold the accelerator to back down. R again returns to drive after the car slows. T recovers the car. The speedometer marks reverse while the rear lights are on. The right Shift key also boosts. Tap the handbrake as you turn to slide, then ease off and straighten up to bank points.</p><button class="mini" data-do="resetInput">Restore controls</button>'
   );
 }
 function settingOptions(): string {
@@ -495,6 +498,32 @@ function resultsHTML(): string {
       ? stat('Distance', kmLabel(g.player.s)) + stat('Cars passed', g.pass)
       : stat('Close passes', g.near)) +
     (g.previous ? stat('Previous best', labelBest(g.previous.value)) : '') +
+    (cfg.mode === 0
+      ? heading('Race leaderboard') +
+        '<div class="finish-board" role="table" aria-label="Race leaderboard">' +
+        '<div class="finish-head" role="row"><span>Place</span><span>Driver</span><span>Speed</span><span>Result</span></div>' +
+        g.finishStandings
+          .map(
+            (standing) =>
+              '<div class="finish-row ' +
+              (standing.id === 7 ? 'you' : '') +
+              '" role="row" data-place="' +
+              standing.place +
+              '"><b>' +
+              standing.place +
+              '</b><span>' +
+              standing.name +
+              '</span><span>' +
+              formatSpeed(standing.speed) +
+              ' ' +
+              unit() +
+              '</span><span>' +
+              (standing.finished ? 'Finished' : '+' + kmLabel(standing.distance)) +
+              '</span></div>',
+          )
+          .join('') +
+        '</div>'
+      : '') +
     (cup ? cupTable() : '') +
     (cup && cup.stage < 2
       ? primary('cupNext', 'Next stage', true)
@@ -701,8 +730,12 @@ function setupUI(): void {
       photo = !photo;
       redrawPanel();
     }
-    if (id === 'shuffle')
-      applyOption('seed', Math.random().toString(36).slice(2, 10).toUpperCase());
+    if (id === 'shuffle') {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+        bytes = crypto.getRandomValues(new Uint8Array(6)),
+        suffix = Array.from(bytes, (value) => alphabet[value % alphabet.length]).join('');
+      applyOption('seed', 'RAXORINNE-' + suffix);
+    }
     if (id === 'original') applyOption('seed', itemAt(courses, cfg.course).code);
     if (id === 'sound') applyOption('sound', !cfg.sound);
     if (id === 'full') {
@@ -772,7 +805,7 @@ function setupUI(): void {
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '')
           .slice(0, 16) || itemAt(courses, cfg.course).code;
-      el.value = cfg.seed;
+      el.value = cfg.seed.toLowerCase();
       resetWorld();
       storeSettings();
       const b = el.closest('.scroll')?.querySelector('.row:last-of-type b');

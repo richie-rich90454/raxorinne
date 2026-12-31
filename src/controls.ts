@@ -5,10 +5,10 @@ const bindings = {
   right: ['Steer right', 'KeyD', 15, 'ArrowRight'],
   boost: ['Boost', 'ShiftLeft', 0, 'ShiftRight'],
   drift: ['Handbrake', 'Space', 1],
-  reverse: ['Toggle reverse', 'KeyV', 12],
+  reverse: ['Reverse / back down', 'KeyR', 12],
   camera: ['Change camera', 'KeyC', 3],
   back: ['Look back', 'KeyB', 2],
-  reset: ['Recover', 'KeyR', 8],
+  reset: ['Recover', 'KeyT', 8],
   up: ['Shift up', 'KeyE', 5],
   down: ['Shift down', 'KeyQ', 4],
   pause: ['Pause', 'KeyP', 9, 'Escape'],
@@ -284,12 +284,16 @@ function setupInput(): void {
 class Motor {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private outputGain: GainNode | null = null;
+  private capture: MediaStreamAudioDestinationNode | null = null;
+  private captureGain: GainNode | null = null;
+  private recording = false;
   private bank: OscillatorVoice[] = [];
   private tires: NoiseVoice | null = null;
   private air: NoiseVoice | null = null;
 
-  unlock(): void {
-    if (!cfg.sound) return;
+  unlock(force = false): void {
+    if (!cfg.sound && !force) return;
     try {
       if (this.ctx) {
         if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -299,8 +303,11 @@ class Motor {
       const master = c.createGain();
       this.master = master;
       master.gain.value = 0.55;
+      const outputGain = c.createGain();
+      this.outputGain = outputGain;
+      master.connect(outputGain);
       const limiter = c.createDynamicsCompressor();
-      master.connect(limiter);
+      outputGain.connect(limiter);
       limiter.connect(c.destination);
       this.bank = [];
       const oscillatorTypes: OscillatorType[] = ['sawtooth', 'triangle', 'sine', 'square'];
@@ -357,7 +364,7 @@ class Motor {
     }
     const c = this.ctx,
       master = this.master;
-    if (!c || !master || !cfg.sound) return;
+    if (!c || !master || (!cfg.sound && !this.recording)) return;
     const noteTable: Readonly<Record<SoundCue, readonly [number, number, number, number]>> = {
       click: [570, 360, 0.06, 0.048],
       tick: [490, 465, 0.112, 0.08],
@@ -388,12 +395,20 @@ class Motor {
   sync(p: Driver | null | undefined, I: Partial<InputState>): void {
     const c = this.ctx,
       master = this.master,
+      outputGain = this.outputGain,
       tires = this.tires,
       air = this.air;
-    if (!c || !master || !tires || !air) return;
+    if (!c || !master || !outputGain || !tires || !air) return;
     const now = c.currentTime,
-      on = scene === 'drive' && cfg.sound;
-    master.gain.setTargetAtTime(cfg.sound ? cfg.volume * 0.01 : 0, now, 0.045);
+      on =
+        (scene === 'drive' || (scene === 'replay' && film.running)) &&
+        (cfg.sound || this.recording);
+    outputGain.gain.setTargetAtTime(cfg.sound ? cfg.volume * 0.01 : 0, now, 0.045);
+    this.captureGain?.gain.setTargetAtTime(
+      this.recording ? max(0.25, cfg.volume * 0.01) : 0,
+      now,
+      0.045,
+    );
     const rpm = p?.rpm || 0,
       drive = I.gas || 0,
       pitch = (33 + 118 * rpm) * ([1, 1.23, 0.86][cfg.car] ?? 1);
@@ -420,6 +435,29 @@ class Motor {
       now,
       0.068,
     );
+  }
+  beginRecording(): MediaStream | null {
+    if (!this.ctx || !this.master) this.unlock(true);
+    const c = this.ctx,
+      master = this.master;
+    if (!c || !master) return null;
+    if (!this.capture || !this.captureGain) {
+      const capture = c.createMediaStreamDestination(),
+        gain = c.createGain();
+      gain.gain.value = 0;
+      master.connect(gain);
+      gain.connect(capture);
+      this.capture = capture;
+      this.captureGain = gain;
+    }
+    this.recording = true;
+    c.resume().catch(() => {});
+    return this.capture.stream;
+  }
+  endRecording(): void {
+    this.recording = false;
+    if (this.captureGain && this.ctx)
+      this.captureGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.025);
   }
 }
 const sound = new Motor();

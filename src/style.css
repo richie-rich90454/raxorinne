@@ -79,6 +79,38 @@ body.photo #shade {
   color: #081320;
   font-weight: bold;
 }
+.finish-board {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.finish-head,
+.finish-row {
+  display: grid;
+  grid-template-columns: 38px minmax(46px, 1fr) 72px minmax(56px, 0.8fr);
+  align-items: center;
+  gap: 5px;
+  min-height: 25px;
+  padding: 2px 8px;
+}
+.finish-head {
+  color: #adbdcd;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.finish-row {
+  background: #08132480;
+}
+.finish-row.you {
+  background: var(--acid);
+  color: #081320;
+}
+.finish-row > :last-child {
+  text-align: right;
+}
 .film > .tool {
   position: absolute;
   top: 4vh;
@@ -86,6 +118,7 @@ body.photo #shade {
 }
 .film .strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   position: absolute;
@@ -97,6 +130,14 @@ body.photo #shade {
   pointer-events: auto;
   width: min(91vw, 720px);
   border-radius: 6px;
+}
+.film .strip input[type='range'] {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+.film .strip .hint {
+  flex-basis: 100%;
+  text-align: center;
 }
 .strip button {
   min-height: 34px;

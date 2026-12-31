@@ -194,6 +194,7 @@ interface Driver {
   id?: number;
   skill?: number;
   goal?: number;
+  laneGoal?: number;
   decide?: number;
   level?: number;
   hit?: number;
@@ -205,6 +206,7 @@ interface Driver {
 interface TrafficDriver extends Driver {
   id: number;
   hit: number;
+  pace?: number;
   skill?: number;
   goal?: number;
   decide?: number;
@@ -279,6 +281,8 @@ type ReplayRow = [
   number,
   boolean,
   boolean,
+  number,
+  number,
   number,
   number,
   number,

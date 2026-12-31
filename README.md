@@ -16,9 +16,9 @@
 - **Drift:** link slides into a combo, then straighten to bank points.
 - **Endless:** weave through traffic while the road and scenery stream ahead.
 - Tune three cars, choose from three course regions, and adjust seeded road settings, lighting, rain, and handling.
-- Drive with four-wheel tire and suspension response, signed reverse, configurable assistance, and recoverable impact damage. Opponents use the same vehicle and collision simulation as the player.
+- Drive with four-wheel tire and suspension response, an integrated reverse gear, configurable assistance, and recoverable impact damage. Switch ABS, traction control, stability control, and cornering assist independently. Opponents use the same vehicle and collision simulation as the player.
 - Visit the garage, change paint and controls, use manual transmission, switch cameras, and capture photo-mode shots.
-- Replay races with four camera views and adjustable playback speed.
+- Replay races with four camera views and adjustable playback speed, then export a downloadable video with synthesized game audio. The route seed starts at `raxorinne`; randomized seeds keep that prefix.
 
 ## Controls
 
@@ -28,10 +28,10 @@
 | Steer                      | A / D or ← / → | Left stick or D-pad |
 | Boost                      | Shift          | A                   |
 | Handbrake                  | Space          | B                   |
-| Toggle reverse             | V              | D-pad up            |
+| Reverse / back down        | R              | D-pad up            |
 | Change camera              | C              | Y                   |
 | Rear view                  | Hold B         | Hold X              |
-| Recover                    | R              | View                |
+| Recover                    | T              | View                |
 | Manual upshift / downshift | E / Q          | RB / LB             |
 | Pause                      | Escape or P    | Start               |
 
@@ -55,6 +55,8 @@ pnpm build
 pnpm verify:dist
 pnpm check
 pnpm test:browser
+pnpm test:replay
+pnpm test:driving
 ```
 
 `pnpm build` produces a self-contained `dist/index.html` plus `robots.txt` and `sitemap.xml`. The page embeds the application code, CSS, and favicon, with no runtime CDN or server dependency. `pnpm run build:pages` builds the same artifact with the `/raxorinne/` path used by GitHub Pages. Pushes to `main` deploy after the full CI and browser checks pass.
@@ -68,6 +70,8 @@ pnpm format:check    # Prettier verification
 pnpm test:unit       # simulation regression suite
 pnpm test:integration # release artifact and metadata checks
 pnpm test:browser    # Playwright smoke tests against the production build
+pnpm test:replay     # offline assists, seed, and audio replay export check
+pnpm test:driving    # production acceleration, braking, tire contact, handling, and reverse check
 ```
 
 Install Playwright's Chromium once with `pnpm exec playwright install chromium` before running the browser suite locally.
@@ -82,7 +86,7 @@ Install Playwright's Chromium once with `pnpm exec playwright install chromium` 
 | `src/world.ts`    | Procedural roads, landmarks, and streamed scenery                     |
 | `src/race.ts`     | Fixed-step driving simulation, opponents, traffic, drift, and records |
 | `src/physics.ts`  | Wheel forces, suspension, body integration, contact, and damage       |
-| `src/series.ts`   | Cup standings and replay sampling                                     |
+| `src/series.ts`   | Cup standings, replay sampling, and downloadable audio/video exports  |
 | `src/controls.ts` | Keyboard, pointer, gamepad, touch, and Web Audio                      |
 | `src/ui.ts`       | Menus, garage, settings, and race flow                                |
 | `src/view.ts`     | Cameras, effects, minimap, and race HUD                               |
