@@ -249,7 +249,16 @@ function tests() {
   check('Boost and full steering stay recoverable with menu assists off', () => {
     for (const rain of [false, true]) {
       for (let car = 0; car < cars.length; car++) {
-        const g = setup({ mode: 1, length: 0, rain, stability: false, traction: false }),
+        const g = setup({
+            mode: 1,
+            length: 0,
+            rain,
+            stability: false,
+            traction: false,
+            highSpeedSteer: false,
+            cornerBrake: false,
+            wallAssist: false,
+          }),
           p = g.player,
           spec = itemAt(cars, car);
         p.car = car;
@@ -346,6 +355,101 @@ function tests() {
         );
       }
     }
+  });
+  check('High-speed steering, corner braking, and wall guard assists are effective', () => {
+    function runAssist(set, car, setupDriver, seconds, input) {
+      cfg = fresh();
+      Object.assign(cfg, { mode: 1, length: 0, car, ...set });
+      cup = null;
+      road = new Road(cfg);
+      const game = new Race();
+      game.count = 0;
+      game.traffic = [];
+      setupDriver(game.player);
+      advance(game, seconds, input);
+      return game.player;
+    }
+    for (let car = 0; car < cars.length; car++) {
+      const radius = itemAt(cars, car).wheelRadius;
+      const setSpeedAt = (p, s, speed, x = 0, yaw = 0) => {
+        p.s = s;
+        p.x = x;
+        p.yaw = yaw;
+        p.lat = 0;
+        p.yawRate = 0;
+        p.steer = 0;
+        p.v = speed;
+        for (const wheel of p.wheels) wheel.omega = speed / radius;
+      };
+      const assistedSteer = runAssist(
+        { highSpeedSteer: true, cornerBrake: false, wallAssist: false },
+        car,
+        (p) => setSpeedAt(p, 40, 60),
+        0.5,
+        { steer: 1 },
+      );
+      const basicSteer = runAssist(
+        { highSpeedSteer: false, cornerBrake: false, wallAssist: false },
+        car,
+        (p) => setSpeedAt(p, 40, 60),
+        0.5,
+        { steer: 1 },
+      );
+      assert.ok(
+        assistedSteer.x > basicSteer.x + 0.5 &&
+          abs(assistedSteer.yawRate) > abs(basicSteer.yawRate) + 0.1,
+        JSON.stringify({
+          car,
+          assisted: { x: assistedSteer.x, yawRate: assistedSteer.yawRate },
+          basic: { x: basicSteer.x, yawRate: basicSteer.yawRate },
+        }),
+      );
+      const brakeAssist = runAssist(
+        { highSpeedSteer: true, cornerBrake: true, wallAssist: false },
+        car,
+        (p) => setSpeedAt(p, 30, 80),
+        0.6,
+        { steer: 1 },
+      );
+      const noBrakeAssist = runAssist(
+        { highSpeedSteer: true, cornerBrake: false, wallAssist: false },
+        car,
+        (p) => setSpeedAt(p, 30, 80),
+        0.6,
+        { steer: 1 },
+      );
+      assert.ok(
+        brakeAssist.v < noBrakeAssist.v - 1,
+        JSON.stringify({ car, brakeAssist: brakeAssist.v, noBrakeAssist: noBrakeAssist.v }),
+      );
+      const guarded = runAssist(
+        { highSpeedSteer: true, cornerBrake: false, wallAssist: true },
+        car,
+        (p) => setSpeedAt(p, 40, 30, 7.0, 0.25),
+        0.6,
+        {},
+      );
+      const unguarded = runAssist(
+        { highSpeedSteer: true, cornerBrake: false, wallAssist: false },
+        car,
+        (p) => setSpeedAt(p, 40, 30, 7.0, 0.25),
+        0.6,
+        {},
+      );
+      assert.ok(
+        guarded.x < unguarded.x - 0.8 && guarded.x < 7 && Number.isFinite(guarded.x + guarded.yaw),
+        JSON.stringify({ car, guarded: guarded.x, unguarded: unguarded.x }),
+      );
+    }
+  });
+  check('New driving assist settings validate and default on', () => {
+    assert.equal(defaults.highSpeedSteer, true);
+    assert.equal(defaults.cornerBrake, true);
+    assert.equal(defaults.wallAssist, true);
+    assert.ok(isGameConfigPatch({ highSpeedSteer: false, cornerBrake: false, wallAssist: true }));
+    assert.ok(!isGameConfigPatch({ highSpeedSteer: 'yes' }));
+    assert.ok(!isGameConfigPatch({ cornerBrake: 1 }));
+    assert.ok(!isGameConfigPatch({ wallAssist: null }));
   });
   check('Tire force stays inside the combined grip limit and suspension remains grounded', () => {
     const g = setup({ mode: 1 }),
