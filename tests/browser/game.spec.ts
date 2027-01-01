@@ -294,6 +294,9 @@ test('all four event modes start and advance in the production build', async ({ 
     await expect
       .poll(async () => (await readGameState(page)).elapsed, { timeout: 10_000 })
       .toBeGreaterThan(1);
+    await expect
+      .poll(async () => (await readGameState(page)).player?.s ?? 0, { timeout: 10_000 })
+      .toBeGreaterThan(5);
     await page.keyboard.up('w');
     const state = await readGameState(page);
     expect(state.mode).toBe(mode);
