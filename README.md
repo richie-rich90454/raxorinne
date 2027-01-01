@@ -16,7 +16,7 @@
 - **Drift:** link slides into a combo, then straighten to bank points.
 - **Endless:** weave through traffic while the road and scenery stream ahead.
 - Tune three cars, choose from three course regions, and adjust seeded road settings, lighting, rain, and handling.
-- Drive with four-wheel tire and suspension response, an integrated reverse gear, configurable assistance, and recoverable impact damage. Switch ABS, traction control, stability control, and cornering assist independently. Opponents use the same vehicle and collision simulation as the player.
+- Drive with four-wheel tire and suspension response, an integrated reverse gear, configurable assistance, and recoverable impact damage. Switch ABS, traction control, stability control, high-speed steering assist, corner braking assist, wall guard assist, and cornering assist independently. Opponents use the same vehicle and collision simulation as the player.
 - Visit the garage, change paint and controls, use manual transmission, switch cameras, and capture photo-mode shots.
 - Replay races with four camera views and adjustable playback speed, then export a downloadable video with synthesized game audio. The route seed starts at `raxorinne`; randomized seeds keep that prefix.
 
