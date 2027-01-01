@@ -15,12 +15,12 @@ const physicsProtectedContactDamageScale = 0.04;
 const physicsSideslipLimit = 0.16;
 const physicsDriftSideslipLimit = 0.34;
 const physicsDriftStabilitySideslip = 0.3;
-const physicsMinYawRate = 0.45;
-const physicsMaxYawRate = 0.82;
+const physicsMinYawRate = 0.15;
+const physicsMaxYawRate = 1;
 const physicsMaxSteerRecovery = 0.7;
 const physicsMinSuspensionTravel = 0.015;
 const physicsMaxSuspensionTravel = 0.18;
-const physicsLateralStiffnessFront = 8;
+const physicsLateralStiffnessFront = 12;
 const physicsLateralStiffnessRearScale = 0.92;
 
 interface PhysicsPoint {
@@ -76,6 +76,7 @@ interface PhysicsStepContext {
   sideSlipAngle: number;
   driftMode: boolean;
   yawSafetyLimit: number;
+  targetYawLimit: number;
   emergencyStability: boolean;
 }
 
@@ -405,14 +406,12 @@ function physicsCreateStepContext(
   const grip = course.surfaceAt(driver.s, driver.x).friction * spec.grip * physicsTireCompoundGrip;
   const sideSlipAngle = Math.atan2(driver.lat, Math.max(6, Math.abs(driver.v)));
   const driftMode = input.drift || driver.drift > 0.05;
-  const yawSafetyLimit = physicsClamp(
-    (grip * physicsGravity) / Math.max(6, speed),
-    physicsMinYawRate,
-    physicsMaxYawRate,
-  );
+  const gripYawLimit = (grip * physicsGravity) / Math.max(6, speed);
+  const yawSafetyLimit = physicsClamp(gripYawLimit * 1.1, physicsMinYawRate, physicsMaxYawRate);
+  const targetYawLimit = Math.min(yawSafetyLimit * 0.95, gripYawLimit * 0.95);
   const emergencyStability =
     Math.abs(sideSlipAngle) > (driftMode ? physicsDriftStabilitySideslip : physicsSideslipLimit) ||
-    Math.abs(driver.yawRate) > yawSafetyLimit * 0.93;
+    Math.abs(driver.yawRate) > yawSafetyLimit * 0.97;
   return {
     driver,
     input,
@@ -434,6 +433,7 @@ function physicsCreateStepContext(
     sideSlipAngle,
     driftMode,
     yawSafetyLimit,
+    targetYawLimit,
     emergencyStability,
   };
 }
@@ -461,9 +461,9 @@ function physicsUpdateSteering(ctx: PhysicsStepContext): void {
   const curveSteer =
     Math.atan(course.frame(driver.s + curveLookahead).bend * wheelbase) /
     Math.max(0.08, spec.steerAngle);
-  // Limit steering to what the tires can use at this speed; allow more lock to catch a slide.
+  // Give the tires enough lock to reach the grip-limited yaw target at every speed.
   const safeSteerLimit = physicsClamp(
-    Math.atan((grip * physicsGravity * 0.85 * wheelbase) / Math.max(36, speed * speed)) /
+    Math.atan((grip * physicsGravity * 1.15 * wheelbase) / Math.max(36, speed * speed)) /
       Math.max(0.08, spec.steerAngle),
     0.03,
     1,
@@ -489,16 +489,14 @@ function physicsUpdateSteering(ctx: PhysicsStepContext): void {
       ? physicsClamp(slipSteer, -stabilitySteerLimit, stabilitySteerLimit)
       : 0;
   const steerInput = physicsClamp(input.steer, -steeringSafetyLimit, steeringSafetyLimit);
+  const curveAssistLimit = steeringSafetyLimit * 0.5;
+  const curveAssist =
+    physicsClamp(curveSteer * steeringAssist * 0.5, -curveAssistLimit, curveAssistLimit) *
+    (1 - Math.abs(input.steer));
   const steerCommand =
-    physicsClamp(
-      steerInput * (1 - steeringAssist * 0.06) +
-        curveSteer * steeringAssist * 0.55 +
-        stabilitySteer,
-      -1,
-      1,
-    ) *
+    physicsClamp(steerInput * (1 - steeringAssist * 0.06) + curveAssist + stabilitySteer, -1, 1) *
     (1 - physicsClamp(driver.damage.steering, 0, 1) * 0.58);
-  const steerRate = 6 + physicsClamp(aids.sensitivity, 0, 100) * 0.12;
+  const steerRate = 8 + physicsClamp(aids.sensitivity, 0, 100) * 0.12;
   driver.steer = physicsDamp(driver.steer, steerCommand, steerRate, h);
   driver.drift = physicsDamp(driver.drift, driftEngaged ? 1 : 0, input.drift ? 5 : 2.8, h);
 }
@@ -675,11 +673,7 @@ function physicsUpdateDrivetrain(ctx: PhysicsStepContext): PhysicsDrivetrainStat
   );
   const deliveredTorque = engineTorque * tractionScale * slipSafetyScale;
   const rawTargetYawRate = (driver.v * Math.tan(driver.steer * spec.steerAngle)) / wheelbase;
-  const targetYawRate = physicsClamp(
-    rawTargetYawRate,
-    -(grip * physicsGravity * 0.7) / Math.max(6, speed),
-    (grip * physicsGravity * 0.7) / Math.max(6, speed),
-  );
+  const targetYawRate = physicsClamp(rawTargetYawRate, -ctx.targetYawLimit, ctx.targetYawLimit);
   const yawError = targetYawRate - driver.yawRate;
   const escAuthority = emergencyStability ? 1 : 1 - driver.drift * 0.4;
   const escEnabled = aids.stability || emergencyStability;
