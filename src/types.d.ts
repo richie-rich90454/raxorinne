@@ -75,6 +75,7 @@ interface PhysicsAids {
   traction: boolean;
   stability: boolean;
   steeringAssist: number;
+  sensitivity: number;
   downforce: number;
 }
 
