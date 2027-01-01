@@ -8,6 +8,33 @@ const names: readonly [string, string, string, string, string, string, string, s
   'SOL',
   'ZEE',
 ];
+function resetWheelForRecovery(wheel: WheelState, spec: CarPreset, surface: SurfaceKind): void {
+  const staticLoad = (spec.mass * 9.81) / 4;
+  wheel.omega = 0;
+  wheel.suspension = staticLoad / spec.springRate;
+  wheel.normalLoad = staticLoad;
+  wheel.contact = true;
+  wheel.surface = surface;
+  wheel.suspensionVelocity = 0;
+  wheel.slipRatio = 0;
+  wheel.slipAngle = 0;
+  wheel.forceLong = 0;
+  wheel.forceLat = 0;
+}
+
+function repairVehicleDamage(damage: VehicleDamage): void {
+  damage.body *= 0.82;
+  damage.front *= 0.82;
+  damage.rear *= 0.82;
+  damage.left *= 0.82;
+  damage.right *= 0.82;
+  damage.engine *= 0.52;
+  damage.steering *= 0.52;
+  damage.brakes *= 0.52;
+  damage.tires = damage.tires.map((value) => value * 0.68) as VehicleDamage['tires'];
+  damage.suspension = damage.suspension.map((value) => value * 0.52) as VehicleDamage['suspension'];
+}
+
 function newDriver(s = 0, x = 0, car = cfg.car): Driver {
   const spec = itemAt(cars, car),
     staticLoad = (spec.mass * 9.81) / 4;
@@ -190,57 +217,44 @@ class Race {
       traction: cfg.traction,
       stability: cfg.stability,
       steeringAssist: cfg.assist / 100,
+      sensitivity: cfg.sensitivity,
       downforce: 0.65 + cfg.grip * 0.007,
     };
   }
   recover(): void {
     if (this.done || this.count > 0) return;
-    const p = this.player,
-      spec = itemAt(cars, p.car),
-      hadDamage = p.damage.body + p.damage.engine + p.damage.steering + p.damage.brakes > 0.01;
+    const p = this.player;
+    const spec = itemAt(cars, p.car);
+    const hadDamage = p.damage.body + p.damage.engine + p.damage.steering + p.damage.brakes > 0.01;
     p.x = clamp(p.x, -6.45, 6.45);
-    p.v = 0;
-    p.lat = 0;
-    p.yaw = 0;
-    p.yawRate = 0;
-    p.steer = 0;
-    p.drift = 0;
-    p.roll = 0;
-    p.pitch = 0;
-    p.heave = 0;
-    p.gear = 1;
-    p.pendingGear = 0;
-    p.stuckTime = 0;
-    p.reverseTime = 0;
-    p.braking = false;
-    p.boosting = false;
-    p.heaveVelocity = 0;
-    for (let index = 0; index < p.wheels.length; index++) {
-      const wheel = p.wheels[index];
+    Object.assign(p, {
+      v: 0,
+      lat: 0,
+      yaw: 0,
+      yawRate: 0,
+      steer: 0,
+      drift: 0,
+      roll: 0,
+      pitch: 0,
+      heave: 0,
+      heaveVelocity: 0,
+      gear: 1,
+      pendingGear: 0,
+      shifting: 0,
+      stuckTime: 0,
+      reverseTime: 0,
+      braking: false,
+      boosting: false,
+      previousS: p.s,
+      previousX: p.x,
+      previousYaw: 0,
+    });
+    const surface = road.surfaceAt(p.s, p.x).kind;
+    for (const wheel of p.wheels) {
       if (!wheel) continue;
-      wheel.omega = 0;
-      wheel.suspension = (spec.mass * 9.81) / (4 * spec.springRate);
-      wheel.normalLoad = (spec.mass * 9.81) / 4;
-      wheel.contact = true;
-      wheel.surface = road.surfaceAt(p.s, p.x).kind;
-      wheel.suspensionVelocity = 0;
-      wheel.slipRatio = 0;
-      wheel.slipAngle = 0;
-      wheel.forceLong = 0;
-      wheel.forceLat = 0;
+      resetWheelForRecovery(wheel, spec, surface);
     }
-    p.damage.body *= 0.82;
-    p.damage.front *= 0.82;
-    p.damage.rear *= 0.82;
-    p.damage.left *= 0.82;
-    p.damage.right *= 0.82;
-    p.damage.engine *= 0.52;
-    p.damage.steering *= 0.52;
-    p.damage.brakes *= 0.52;
-    p.damage.tires = p.damage.tires.map((value) => value * 0.68) as VehicleDamage['tires'];
-    p.damage.suspension = p.damage.suspension.map(
-      (value) => value * 0.52,
-    ) as VehicleDamage['suspension'];
+    repairVehicleDamage(p.damage);
     this.crash(0.24);
     this.signal(hadDamage ? 'Recovered · repairs applied' : 'Recovered');
   }
@@ -618,51 +632,10 @@ class Race {
     const playerInput: InputState = p.pendingGear
       ? { ...I, gas: 0, brake: 1, boost: false, drift: false }
       : I;
-    const wasBoosting = p.boosting,
-      steeringSpeed = hypot(p.v, p.lat),
-      steeringSurfaceGrip = road.surfaceAt(p.s, p.x).friction * car.grip,
-      countersteering = abs(p.yaw) > 0.18 && playerInput.steer * p.yaw < 0,
-      speedSteeringAuthority = clamp(
-        max(
-          0.2,
-          atan(
-            (steeringSurfaceGrip * 9.81 * car.wheelbase) / max(9, steeringSpeed * steeringSpeed),
-          ) / car.steerAngle,
-        ),
-        0.2,
-        1,
-      ),
-      steeringAuthority =
-        cfg.stability && cfg.mode !== 2 && !playerInput.drift && p.drift <= 0.25
-          ? countersteering
-            ? max(speedSteeringAuthority, 0.65)
-            : speedSteeringAuthority
-          : 1,
-      runoffBrake =
-        cfg.stability &&
-        cfg.mode !== 2 &&
-        !playerInput.drift &&
-        abs(p.x) > 6.8 &&
-        (p.x * (p.v * sin(p.yaw) + p.lat) > 0 || (abs(p.x) > 6.5 && p.x * p.yaw > 0.1))
-          ? clamp(
-              (abs(p.x) - 6.8) * 0.12 +
-                abs(p.v * sin(p.yaw) + p.lat) * 0.01 +
-                max(0, p.x * p.yaw - 0.1) * 0.03,
-              0,
-              0.05,
-            )
-          : 0,
-      assistedInput =
-        runoffBrake > playerInput.brake ? { ...playerInput, brake: runoffBrake } : playerInput;
-    p.steer = damp(
-      p.steer,
-      assistedInput.steer * steeringAuthority,
-      6 + cfg.sensitivity * 0.138,
-      dt,
-    );
-    stepVehiclePhysics(p, { ...assistedInput, steer: p.steer }, car, road, this.aids(), dt);
+    const wasBoosting = p.boosting;
+    stepVehiclePhysics(p, playerInput, car, road, this.aids(), dt);
     if (p.boosting && !wasBoosting) this.sound('boost');
-    p.braking = assistedInput.brake > 0.1 || assistedInput.drift;
+    p.braking = playerInput.brake > 0.1 || playerInput.drift;
     p.rpm = clamp((p.engineRpm - car.idleRpm) / (car.redline - car.idleRpm));
     if (p.drift > 0.25 && abs(p.yaw) > 0.161 && p.v > 12 && p.collisionCooldown <= 0) {
       this.combo += dt * p.v * abs(p.yaw) * 23;
@@ -679,7 +652,6 @@ class Race {
       barriers = solveTrackBarriers([p, ...this.traffic], road, dt);
     this.handleContacts([...contacts, ...barriers]);
     for (const driver of [p, ...this.traffic]) {
-      physicsRecoverEdgeDrift(driver, dt);
       physicsConstrainDrivingState(driver, itemAt(cars, driver.car), road);
     }
     const g = this.lastGate + 1,
