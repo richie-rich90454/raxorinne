@@ -6,7 +6,7 @@ The production single-file build ran in Chromium through Sprint, Time Trial, Dri
 
 ## Driving feel regression
 
-`pnpm test:driving` drove the production build through acceleration, braking, a full steering input and countersteer, a stop, R reverse, and T recovery. All four wheels were in contact in every sampled phase. Pitch ranged from −0.035 to 0.040 rad and body roll stayed within the 0.06 rad clamp. Peak yaw rate reached the 1 rad/s safety limit; peak sideslip angle was 0.118 rad in the steering phases. The car slowed from 14.43 m/s to below 0.65 m/s in 1.27 seconds, R selected reverse in 20 ms, and throttle reached −4.54 m/s after 0.65 seconds. The hard countersteer brought the car close to the road edge; T returned it to the road. This sequence checks response and recoverability, not comfort or fun for a human driver.
+`pnpm test:driving` drove the production build through acceleration, braking, a full steering input and countersteer, a stop, R reverse, and T recovery. All four wheels were in contact in every sampled phase. Pitch ranged from −0.035 to 0.040 rad and body roll stayed within the 0.06 rad clamp. Peak yaw rate reached the 1 rad/s safety limit; peak sideslip angle was 0.101 rad in the steering phases. The car slowed from 22.73 m/s to below 0.65 m/s in 1.58 seconds, R selected reverse in 14 ms, and throttle reached −4.73 m/s after 0.65 seconds. The hard countersteer brought the car close to the road edge; T returned it to the road. This sequence checks response and recoverability, not comfort or fun for a human driver.
 
 ## Comparison with the main-branch build
 
@@ -16,7 +16,7 @@ An earlier candidate snapshot ran side by side with the pre-overhaul production 
 
 The production stability matrix ran nine offline sessions, one for each car/course pairing, with dry and wet weather represented. Each session advanced 60 simulated seconds. The browser rendered 3,599–3,600 frames per run, with mean frame time near 16.67 ms and p95 at 17.1 ms. Every wheel remained supported at every recorded frame; no all-wheel unload or heave-limit frame occurred. No browser errors or failed requests were recorded. These screenshots show the cars and track, but the no-input runs do not establish driven cornering quality.
 
-The deterministic simulation suite passes 31 checks. Its six-case boost stress test combines steering with boost, braking, and drift input across all three cars on dry and wet surfaces with stability and traction assists disabled. The test keeps yaw and sideslip inside the safety limits. Additional regressions cover subtle bounded body roll and pitch under alternating hard inputs, steering response across speeds and against road curvature, and a barrier scrape that preserves along-wall speed and aligns the car without spinning. Contact tests cover both directions of the player/NPC PIT interaction: player contact produces much greater rival rotation, while NPC contact produces under five percent of the rival's yaw and lateral response on the player. An additional regression confirms AI-to-AI impact telemetry is counted while damage feedback is on cooldown. Nine 60-second simulations cover all cars and courses. The 450-second Endless scenario passed more than 20 cars, travelled more than 10 km, stayed within the traffic limit, and needed no more than two direct resets. Time Trial completed without recovery.
+The deterministic simulation suite passes 33 checks. Its six-case boost stress test combines steering with boost, braking, and drift input across all three cars on dry and wet surfaces with stability and traction assists disabled. The test keeps yaw and sideslip inside the safety limits. Additional regressions cover subtle bounded body roll and pitch under alternating hard inputs, steering response across speeds and against road curvature, high-speed steering, corner braking and wall guard assists with option validation, and a barrier scrape that preserves along-wall speed and aligns the car without spinning. Contact tests cover both directions of the player/NPC PIT interaction: player contact produces much greater rival rotation, while NPC contact produces under five percent of the rival's yaw and lateral response on the player. An additional regression confirms AI-to-AI impact telemetry is counted while damage feedback is on cooldown. Nine 60-second simulations cover all cars and courses. The 450-second Endless scenario passed more than 20 cars, travelled more than 10 km, stayed within the traffic limit, and needed no more than two direct resets. Time Trial completed without recovery.
 
 ## Sprint rivals and results
 
@@ -24,9 +24,9 @@ Three fixed 30-second Sprint seeds recorded no AI-to-AI contacts, a speed spread
 
 ## Offline replay export
 
-Browser coverage verified the default route seed `raxorinne` and a randomized seed with the same prefix. ABS, traction control, and stability control toggled independently and persisted. A fake gamepad exercised throttle, brake, reverse, analog steering, and recovery.
+Browser coverage verified the default route seed `raxorinne` and a randomized seed with the same prefix. ABS, traction control, stability control, high-speed steering, corner braking, and wall guard controls toggled independently and persisted. A fake gamepad exercised throttle, brake, reverse, analog steering, and recovery.
 
-The production replay check completed offline and downloaded a 587,263-byte WebM with VP9 video and Opus audio. The media probe found 49 video packets and 30 audio packets. Decoding produced 172,800 audio samples, with mean level −33.7 dBFS and peak −23.3 dBFS. The page reported no errors or failed requests.
+The production replay check completed offline and downloaded a 482,998-byte WebM with VP9 video and Opus audio. The media probe found 39 video packets and 30 audio packets. The page reported no errors or failed requests.
 
 ## Visual review
 
