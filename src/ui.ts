@@ -18,6 +18,9 @@ const booleanConfigKeys: ReadonlySet<string> = new Set([
   'abs',
   'traction',
   'stability',
+  'highSpeedSteer',
+  'cornerBrake',
+  'wallAssist',
   'sound',
   'rain',
   'auto',
@@ -354,8 +357,11 @@ function controlOptions(): string {
     toggle('abs', 'Anti-lock braking (ABS)') +
     toggle('traction', 'Traction control') +
     toggle('stability', 'Stability control') +
+    toggle('highSpeedSteer', 'High-speed steering assist') +
+    toggle('cornerBrake', 'Corner braking assist') +
+    toggle('wallAssist', 'Wall guard assist') +
     slider('assist', 'Cornering assist') +
-    '<p class="hint">Change each driving aid independently. Tire grip, suspension, surface grip, and collision forces stay active when an aid is off.</p>' +
+    '<p class="hint">Change each driving aid independently. High-speed steering boosts turn-in, corner braking slows for tight bends while steering, and wall guard nudges the car away from barriers. Tire grip, suspension, surface grip, and collision forces stay active when an aid is off.</p>' +
     heading('Input and transmission') +
     toggle('manual', 'Manual gears') +
     toggle('auto', 'Auto accelerate') +
@@ -760,6 +766,9 @@ function setupUI(): void {
         cfg.abs = defaults.abs;
         cfg.traction = defaults.traction;
         cfg.stability = defaults.stability;
+        cfg.highSpeedSteer = defaults.highSpeedSteer;
+        cfg.cornerBrake = defaults.cornerBrake;
+        cfg.wallAssist = defaults.wallAssist;
         cfg.deadzone = defaults.deadzone;
         cfg.steerCurve = defaults.steerCurve;
         cfg.vibrate = defaults.vibrate;
