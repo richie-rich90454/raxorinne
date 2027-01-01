@@ -12,10 +12,25 @@ const physicsTractionSlipFalloff = 0.8;
 const physicsProtectedContactResponse = 0.04;
 const physicsRivalContactResponse = 1.6;
 const physicsProtectedContactDamageScale = 0.04;
+const physicsSideslipLimit = 0.16;
+const physicsDriftSideslipLimit = 0.34;
+const physicsDriftStabilitySideslip = 0.3;
+const physicsMinYawRate = 0.45;
+const physicsMaxYawRate = 0.82;
+const physicsMaxSteerRecovery = 0.7;
+const physicsMinSuspensionTravel = 0.015;
+const physicsMaxSuspensionTravel = 0.18;
+const physicsLateralStiffnessFront = 8;
+const physicsLateralStiffnessRearScale = 0.92;
 
 interface PhysicsPoint {
   s: number;
   x: number;
+}
+
+interface PhysicsBodyAxes {
+  forward: PhysicsPoint;
+  right: PhysicsPoint;
 }
 
 interface PhysicsObb {
@@ -31,6 +46,55 @@ interface PhysicsSatContact {
   normal: PhysicsPoint;
   penetration: number;
   point: PhysicsPoint;
+}
+
+interface PhysicsLoadState {
+  downforce: number;
+  normalGravity: number;
+  baseLoad: number;
+  totalNormalLoad: number;
+}
+
+interface PhysicsStepContext {
+  driver: Driver;
+  input: InputState;
+  spec: CarPreset;
+  course: Road;
+  aids: PhysicsAids;
+  h: number;
+  mass: number;
+  wheelbase: number;
+  trackWidth: number;
+  wheelRadius: number;
+  inertia: number;
+  frame: TrackFrame;
+  axes: PhysicsBodyAxes;
+  gas: number;
+  brake: number;
+  speed: number;
+  grip: number;
+  sideSlipAngle: number;
+  driftMode: boolean;
+  yawSafetyLimit: number;
+  emergencyStability: boolean;
+}
+
+interface PhysicsDrivetrainState {
+  direction: number;
+  deliveredTorque: number;
+  drivenCount: number;
+  escSide: number;
+  escTorquePerWheel: number;
+  escEnabled: boolean;
+}
+
+interface PhysicsWheelSummary {
+  sumLongitudinal: number;
+  sumLateral: number;
+  totalEngineForce: number;
+  totalBrakeForce: number;
+  maximumCombinedSlip: number;
+  yawMoment: number;
 }
 
 function physicsClamp(value: number, lower: number, upper: number): number {
@@ -74,29 +138,24 @@ function physicsWrap(angle: number): number {
   return ((((angle + Math.PI) % physicsPi2) + physicsPi2) % physicsPi2) - Math.PI;
 }
 
+function physicsMaxSideslip(driftMode: boolean): number {
+  return driftMode ? physicsDriftSideslipLimit : physicsSideslipLimit;
+}
+
 function physicsConstrainDrivingState(driver: Driver, spec: CarPreset, course: Road): void {
   const speed = Math.hypot(driver.v, driver.lat),
     grip = course.surfaceAt(driver.s, driver.x).friction * spec.grip * physicsTireCompoundGrip,
-    lateralSpeedLimit = Math.max(1.6, Math.abs(driver.v) * Math.tan(0.24)),
-    yawRateLimit = physicsClamp((grip * physicsGravity * 1.4) / Math.max(6, speed), 0.48, 0.82);
+    lateralSpeedLimit = Math.max(
+      1.2,
+      Math.abs(driver.v) * Math.tan(physicsMaxSideslip(driver.drift > 0.25)),
+    ),
+    yawRateLimit = physicsClamp(
+      (grip * physicsGravity) / Math.max(6, speed),
+      physicsMinYawRate,
+      physicsMaxYawRate,
+    );
   driver.lat = physicsClamp(driver.lat, -lateralSpeedLimit, lateralSpeedLimit);
   driver.yawRate = physicsClamp(driver.yawRate, -yawRateLimit, yawRateLimit);
-}
-
-function physicsRecoverEdgeDrift(driver: Driver, dt: number): void {
-  const outwardSpeed =
-    driver.x * (driver.v * Math.sin(driver.yaw) + driver.lat * Math.cos(driver.yaw));
-  if (
-    driver.drift >= 0.25 ||
-    Math.abs(driver.x) <= 6.6 ||
-    (outwardSpeed <= 0.25 && Math.abs(driver.x) <= 7.5)
-  )
-    return;
-  const recoveryAcceleration =
-    -Math.sign(driver.x) *
-    physicsClamp((Math.abs(driver.x) - 6.4) * 1.45 + Math.max(0, outwardSpeed) * 0.08, 0, 3.5);
-  driver.v += recoveryAcceleration * Math.sin(driver.yaw) * dt;
-  driver.lat += recoveryAcceleration * Math.cos(driver.yaw) * dt;
 }
 
 function physicsWheelAt(driver: Driver, index: number): WheelState {
@@ -105,6 +164,17 @@ function physicsWheelAt(driver: Driver, index: number): WheelState {
   const replacement = createWheelState();
   driver.wheels[index] = replacement;
   return replacement;
+}
+
+function physicsFiniteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function physicsEnsureDamage(driver: Driver): VehicleDamage {
+  if (!driver.damage || !Array.isArray(driver.damage.tires) || driver.damage.tires.length !== 4) {
+    driver.damage = createVehicleDamage();
+  }
+  return driver.damage;
 }
 
 function physicsEnsureState(driver: Driver, spec: CarPreset, road: Road): void {
@@ -116,53 +186,49 @@ function physicsEnsureState(driver: Driver, spec: CarPreset, road: Road): void {
       createWheelState(),
     ];
   }
-  if (!driver.damage || !Array.isArray(driver.damage.tires) || driver.damage.tires.length !== 4) {
-    driver.damage = createVehicleDamage();
-  }
-  for (let i = 0; i < 4; i++) {
-    const wheel = driver.wheels[i];
-    if (!wheel) driver.wheels[i] = createWheelState();
+  physicsEnsureDamage(driver);
+  for (let index = 0; index < 4; index++) {
+    if (!driver.wheels[index]) driver.wheels[index] = createWheelState();
   }
 
-  driver.yawRate = Number.isFinite(driver.yawRate) ? driver.yawRate : 0;
-  driver.heave = Number.isFinite(driver.heave) ? driver.heave : 0;
-  driver.heaveVelocity = Number.isFinite(driver.heaveVelocity) ? driver.heaveVelocity : 0;
-  driver.accelerationLong = Number.isFinite(driver.accelerationLong) ? driver.accelerationLong : 0;
-  driver.accelerationLat = Number.isFinite(driver.accelerationLat) ? driver.accelerationLat : 0;
-  driver.engineRpm = Number.isFinite(driver.engineRpm) ? driver.engineRpm : spec.idleRpm;
-  driver.collisionCooldown = Number.isFinite(driver.collisionCooldown)
-    ? driver.collisionCooldown
-    : 0;
+  driver.yawRate = physicsFiniteOr(driver.yawRate, 0);
+  driver.heave = physicsFiniteOr(driver.heave, 0);
+  driver.heaveVelocity = physicsFiniteOr(driver.heaveVelocity, 0);
+  driver.accelerationLong = physicsFiniteOr(driver.accelerationLong, 0);
+  driver.accelerationLat = physicsFiniteOr(driver.accelerationLat, 0);
+  driver.engineRpm = physicsFiniteOr(driver.engineRpm, spec.idleRpm);
+  driver.collisionCooldown = physicsFiniteOr(driver.collisionCooldown, 0);
 
+  // Seed new cars at static ride height so the first step does not drop the chassis.
   const fresh = driver.wheels.every(
     (wheel) => wheel.omega === 0 && wheel.suspension === 0 && wheel.normalLoad === 0,
   );
   if (fresh) {
-    const frame = road.frame(driver.s),
-      downforce =
-        0.5 *
-        physicsAirDensity *
-        Math.max(0, spec.downforceArea) *
-        driver.v ** 2 *
-        Math.max(0, frame.u[1]),
-      staticLoad = Math.max(0, (spec.mass * physicsGravity * frame.u[1] + downforce) / 4),
-      springRate = Math.max(1000, spec.springRate);
+    const frame = road.frame(driver.s);
+    const downforce =
+      0.5 *
+      physicsAirDensity *
+      Math.max(0, spec.downforceArea) *
+      driver.v ** 2 *
+      Math.max(0, frame.u[1]);
+    const staticLoad = Math.max(0, (spec.mass * physicsGravity * frame.u[1] + downforce) / 4);
+    const springRate = Math.max(1000, spec.springRate);
+    const surface = road.surfaceAt(driver.s, driver.x).kind;
     for (const wheel of driver.wheels) {
       wheel.suspension = staticLoad / springRate;
       wheel.normalLoad = staticLoad;
       wheel.contact = true;
-      wheel.surface = road.surfaceAt(driver.s, driver.x).kind;
+      wheel.surface = surface;
     }
-  } else {
-    for (let index = 0; index < 4; index++) {
-      const wheel = physicsWheelAt(driver, index),
-        springRate = Math.max(
-          3000,
-          spec.springRate * (1 - physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1) * 0.58),
-        );
-      if (wheel.suspension <= 0 && wheel.normalLoad > 0) {
-        wheel.suspension = wheel.normalLoad / springRate;
-      }
+    return;
+  }
+
+  for (let index = 0; index < 4; index++) {
+    const wheel = physicsWheelAt(driver, index);
+    const damage = physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1);
+    const springRate = Math.max(3000, spec.springRate * (1 - damage * 0.58));
+    if (wheel.suspension <= 0 && wheel.normalLoad > 0) {
+      wheel.suspension = wheel.normalLoad / springRate;
     }
   }
 }
@@ -172,7 +238,7 @@ function physicsSpec(driver: Driver): CarPreset {
   return cars[index] ?? cars[0];
 }
 
-function physicsBodyAxes(yaw: number): { forward: PhysicsPoint; right: PhysicsPoint } {
+function physicsBodyAxes(yaw: number): PhysicsBodyAxes {
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
   return { forward: { s: c, x: s }, right: { s: -s, x: c } };
@@ -182,7 +248,7 @@ function physicsWheelPosition(
   driver: Driver,
   forwardOffset: number,
   lateralOffset: number,
-  axes: { forward: PhysicsPoint; right: PhysicsPoint },
+  axes: PhysicsBodyAxes,
 ): PhysicsPoint {
   return {
     s: driver.s + axes.forward.s * forwardOffset + axes.right.s * lateralOffset,
@@ -195,7 +261,6 @@ function physicsWheelVelocity(
   forwardOffset: number,
   lateralOffset: number,
   steer: number,
-  axes: { forward: PhysicsPoint; right: PhysicsPoint },
 ): { longitudinal: number; lateral: number } {
   const bodyLongitudinal = driver.v - driver.yawRate * lateralOffset,
     bodyLateral = driver.lat + driver.yawRate * forwardOffset,
@@ -296,11 +361,10 @@ function physicsApplyDamageForRegion(
   severity: number,
 ): void {
   const spec = physicsSpec(driver);
-  physicsEnsureState(driver, spec, road);
-  const damage = driver.damage,
-    energyPerMass = Math.max(0, energy) / Math.max(1, spec.mass),
-    delta =
-      physicsClamp(severity, 0, 1) * 0.12 * Math.sqrt(physicsClamp(energyPerMass / 120, 0, 1));
+  const damage = physicsEnsureDamage(driver);
+  const energyPerMass = Math.max(0, energy) / Math.max(1, spec.mass);
+  const delta =
+    physicsClamp(severity, 0, 1) * 0.12 * Math.sqrt(physicsClamp(energyPerMass / 120, 0, 1));
   if (delta <= 0) return;
 
   damage.body = physicsClamp(damage.body + delta, 0, 1);
@@ -325,6 +389,541 @@ function physicsApplyDamageForRegion(
   }
 }
 
+function physicsCreateStepContext(
+  driver: Driver,
+  input: InputState,
+  spec: CarPreset,
+  course: Road,
+  aids: PhysicsAids,
+  h: number,
+): PhysicsStepContext {
+  const frame = course.frame(driver.s);
+  const axes = physicsBodyAxes(driver.yaw);
+  const gas = physicsClamp(input.gas, 0, 1);
+  const brake = physicsClamp(input.brake, 0, 1);
+  const speed = Math.hypot(driver.v, driver.lat);
+  const grip = course.surfaceAt(driver.s, driver.x).friction * spec.grip * physicsTireCompoundGrip;
+  const sideSlipAngle = Math.atan2(driver.lat, Math.max(6, Math.abs(driver.v)));
+  const driftMode = input.drift || driver.drift > 0.05;
+  const yawSafetyLimit = physicsClamp(
+    (grip * physicsGravity) / Math.max(6, speed),
+    physicsMinYawRate,
+    physicsMaxYawRate,
+  );
+  const emergencyStability =
+    Math.abs(sideSlipAngle) > (driftMode ? physicsDriftStabilitySideslip : physicsSideslipLimit) ||
+    Math.abs(driver.yawRate) > yawSafetyLimit * 0.93;
+  return {
+    driver,
+    input,
+    spec,
+    course,
+    aids,
+    h,
+    mass: Math.max(1, spec.mass),
+    wheelbase: Math.max(0.5, spec.wheelbase),
+    trackWidth: Math.max(0.5, spec.track),
+    wheelRadius: Math.max(0.12, spec.wheelRadius),
+    inertia: Math.max(1, spec.yawInertia),
+    frame,
+    axes,
+    gas,
+    brake,
+    speed,
+    grip,
+    sideSlipAngle,
+    driftMode,
+    yawSafetyLimit,
+    emergencyStability,
+  };
+}
+
+function physicsUpdateSteering(ctx: PhysicsStepContext): void {
+  const {
+    driver,
+    input,
+    spec,
+    course,
+    aids,
+    h,
+    wheelbase,
+    speed,
+    grip,
+    sideSlipAngle,
+    driftMode,
+    emergencyStability,
+  } = ctx;
+  const steeringAssist = physicsClamp(aids.steeringAssist, 0, 1);
+  const driftEngaged =
+    input.drift && speed > 8 && (Math.abs(input.steer) > 0.06 || driver.drift > 0.27);
+  const curveLookahead =
+    physicsSign(driver.v, driver.gear) * Math.max(4, Math.abs(driver.v) * 0.22);
+  const curveSteer =
+    Math.atan(course.frame(driver.s + curveLookahead).bend * wheelbase) /
+    Math.max(0.08, spec.steerAngle);
+  // Limit steering to what the tires can use at this speed; allow more lock to catch a slide.
+  const safeSteerLimit = physicsClamp(
+    Math.atan((grip * physicsGravity * 0.85 * wheelbase) / Math.max(36, speed * speed)) /
+      Math.max(0.08, spec.steerAngle),
+    0.03,
+    1,
+  );
+  const counterSteerRecovery =
+    driver.yawRate * input.steer < 0 ||
+    (Math.abs(driver.yaw) > 0.18 && driver.yaw * input.steer < 0);
+  const steeringSafetyLimit = counterSteerRecovery
+    ? Math.max(safeSteerLimit, physicsMaxSteerRecovery)
+    : safeSteerLimit;
+  const driftSlipAuthority = driftMode
+    ? Math.max(driver.drift, physicsClamp((Math.abs(sideSlipAngle) - 0.08) / 0.2, 0, 0.5))
+    : 0;
+  const driftSlipSteer =
+    (sideSlipAngle / Math.max(0.08, spec.steerAngle)) * 0.7 * driftSlipAuthority;
+  const slipSteer = driftMode
+    ? driftSlipSteer
+    : (Math.sign(sideSlipAngle) * Math.max(0, Math.abs(sideSlipAngle) - 0.1) * 0.9) /
+      Math.max(0.08, spec.steerAngle);
+  const stabilitySteerLimit = emergencyStability ? 0.5 : 0.42;
+  const stabilitySteer =
+    aids.stability || emergencyStability
+      ? physicsClamp(slipSteer, -stabilitySteerLimit, stabilitySteerLimit)
+      : 0;
+  const steerInput = physicsClamp(input.steer, -steeringSafetyLimit, steeringSafetyLimit);
+  const steerCommand =
+    physicsClamp(
+      steerInput * (1 - steeringAssist * 0.06) +
+        curveSteer * steeringAssist * 0.55 +
+        stabilitySteer,
+      -1,
+      1,
+    ) *
+    (1 - physicsClamp(driver.damage.steering, 0, 1) * 0.58);
+  const steerRate = 6 + physicsClamp(aids.sensitivity, 0, 100) * 0.12;
+  driver.steer = physicsDamp(driver.steer, steerCommand, steerRate, h);
+  driver.drift = physicsDamp(driver.drift, driftEngaged ? 1 : 0, input.drift ? 5 : 2.8, h);
+}
+
+function physicsUpdateSuspension(ctx: PhysicsStepContext): PhysicsLoadState {
+  const { driver, spec, course, aids, h, mass, wheelbase, trackWidth, axes, frame, speed } = ctx;
+  const downforce =
+    0.5 *
+    physicsAirDensity *
+    Math.max(0, spec.downforceArea) *
+    speed *
+    speed *
+    physicsClamp(aids.downforce, 0.5, 1.5);
+  const normalGravity = physicsGravity * Math.max(0.1, frame.u[1]);
+  const baseLoad = (mass * normalGravity + downforce) / 4;
+  const springRates = driver.wheels.map((_wheel, index) => {
+    const damage = physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1);
+    return Math.max(3000, spec.springRate * (1 - damage * 0.58));
+  });
+  const damperRates = driver.wheels.map((_wheel, index) => {
+    const damage = physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1);
+    return Math.max(300, spec.damperRate * (1 - damage * 0.62));
+  });
+  const longitudinalTransfer = (mass * driver.accelerationLong * spec.cgHeight) / wheelbase;
+  const lateralTransfer = (mass * driver.accelerationLat * spec.cgHeight) / trackWidth;
+  const wheelMass = mass * 0.25;
+
+  let totalNormalLoad = 0;
+  for (let index = 0; index < 4; index++) {
+    const wheel = physicsWheelAt(driver, index);
+    const front = index < 2;
+    const left = index === 0 || index === 2;
+    const forwardOffset = (front ? 1 : -1) * wheelbase * 0.5;
+    const lateralOffset = (left ? -1 : 1) * trackWidth * 0.5;
+    const position = physicsWheelPosition(driver, forwardOffset, lateralOffset, axes);
+    const surface = course.surfaceAt(position.s, position.x);
+    const springRate = springRates[index] ?? spec.springRate;
+    const damperRate = damperRates[index] ?? spec.damperRate;
+    const suspensionDamper = damperRate * 1.6;
+    const staticCompression = baseLoad / Math.max(1000, springRate);
+    const axleTransfer = (front ? -1 : 1) * longitudinalTransfer * 0.5;
+    const sideTransfer = (left ? 1 : -1) * lateralTransfer * 0.5;
+    const transferCompression = (axleTransfer + sideTransfer) / Math.max(1000, springRate);
+    const heaveTarget = surface.height - driver.heave + transferCompression;
+    const rawTravelTarget = staticCompression + heaveTarget;
+    const travelTarget = surface.supported
+      ? physicsClamp(rawTravelTarget, physicsMinSuspensionTravel, physicsMaxSuspensionTravel)
+      : 0;
+    const springAcceleration =
+      (springRate * (travelTarget - wheel.suspension) -
+        suspensionDamper * wheel.suspensionVelocity) /
+      Math.max(20, wheelMass);
+
+    wheel.surface = surface.kind;
+    let bumpLoad = 0;
+    wheel.suspensionVelocity += springAcceleration * h;
+    wheel.suspension += wheel.suspensionVelocity * h;
+    if (wheel.suspension < 0) {
+      wheel.suspension = 0;
+      wheel.suspensionVelocity = Math.max(0, wheel.suspensionVelocity);
+    } else if (wheel.suspension > physicsMaxSuspensionTravel) {
+      bumpLoad = (wheel.suspension - physicsMaxSuspensionTravel) * springRate * 3.8;
+      wheel.suspension = physicsMaxSuspensionTravel;
+      wheel.suspensionVelocity = Math.min(0, wheel.suspensionVelocity);
+    }
+
+    const springLoad = springRate * wheel.suspension;
+    const damperLoad = physicsClamp(
+      suspensionDamper * wheel.suspensionVelocity,
+      -springLoad * 0.25,
+      springLoad * 0.75,
+    );
+    const maxLoad = Math.max(1, baseLoad * 2.8);
+    const normalLoad = surface.supported
+      ? physicsClamp(springLoad + damperLoad + bumpLoad, 0, maxLoad)
+      : 0;
+    wheel.normalLoad = normalLoad;
+    wheel.contact = surface.supported && normalLoad > 1;
+    totalNormalLoad += wheel.normalLoad;
+  }
+  return { downforce, normalGravity, baseLoad, totalNormalLoad };
+}
+
+function physicsUpdateDrivetrain(ctx: PhysicsStepContext): PhysicsDrivetrainState {
+  const {
+    driver,
+    input,
+    spec,
+    aids,
+    h,
+    wheelbase,
+    trackWidth,
+    wheelRadius,
+    inertia,
+    gas,
+    speed,
+    grip,
+    sideSlipAngle,
+    yawSafetyLimit,
+    emergencyStability,
+  } = ctx;
+  const axleWheelIndices = spec.drive === 'awd' ? [0, 1, 2, 3] : [2, 3];
+  const drivenCount = axleWheelIndices.length;
+  const drivenOmega =
+    axleWheelIndices.reduce((sum, index) => sum + Math.abs(driver.wheels[index]?.omega ?? 0), 0) /
+    Math.max(1, drivenCount);
+  const gear = Math.trunc(driver.gear);
+  const gearIndex = Math.max(0, Math.min(spec.gearRatios.length - 1, Math.abs(gear) - 1));
+  const gearRatio = gear === 0 ? 0 : (spec.gearRatios[gearIndex] ?? spec.gearRatios[0] ?? 1);
+  const coupledRpm = drivenOmega * gearRatio * Math.max(0.1, spec.finalDrive) * (60 / physicsPi2);
+  const freeRpm = spec.idleRpm + gas * (spec.redline - spec.idleRpm) * 0.31;
+  const rpmTarget = driver.shifting > 0 ? freeRpm : Math.max(spec.idleRpm, coupledRpm);
+  const corneringLoad =
+    (speed * speed * Math.abs(Math.tan(driver.steer * spec.steerAngle))) /
+    Math.max(1, grip * physicsGravity * wheelbase);
+  const boostStabilityScale = physicsClamp(
+    1 -
+      Math.max(0, corneringLoad - 0.35) * 0.2 -
+      Math.max(0, Math.abs(sideSlipAngle) - 0.06) * 1.6 -
+      Math.max(0, Math.abs(driver.yawRate) - yawSafetyLimit * 0.55) * 0.24,
+    0,
+    1,
+  );
+  const boostRequested =
+    (input.boost && driver.charge > 0.002 && Math.abs(driver.v) > 5) || driver.burst > 0;
+  const boostActive = boostRequested && boostStabilityScale > 0.08;
+  driver.engineRpm = physicsDamp(
+    driver.engineRpm,
+    physicsClamp(rpmTarget, spec.idleRpm, spec.redline * 1.08),
+    12,
+    h,
+  );
+  driver.rpm = physicsClamp(driver.engineRpm / Math.max(1, spec.redline), 0, 1.12);
+  driver.boosting = boostActive;
+  if (input.boost && boostActive && driver.burst <= 0) {
+    driver.charge = physicsClamp(driver.charge - h * 0.258, 0, 1);
+  }
+
+  const torqueMultiplier =
+    physicsTorqueCurve(driver.engineRpm, spec) *
+    (boostActive ? 1 + 0.45 * boostStabilityScale : 1) *
+    (1 - physicsClamp(driver.damage.engine, 0, 1) * 0.62) *
+    physicsClamp((spec.redline * 1.04 - coupledRpm) / (spec.redline * 0.08), 0, 1) *
+    (driver.shifting > 0 ? 0 : 1);
+  const direction = gear < 0 ? -1 : gear > 0 ? 1 : 0;
+  const engineTorque =
+    spec.peakTorque *
+    gas *
+    gearRatio *
+    spec.finalDrive *
+    0.9 *
+    physicsEngineTorqueCalibration *
+    (direction < 0 ? physicsReverseTorqueMultiplier : 1) *
+    torqueMultiplier *
+    direction;
+  const maxDriveSlip = axleWheelIndices.reduce(
+    (maxSlip, index) => Math.max(maxSlip, physicsWheelAt(driver, index).slipRatio * direction),
+    0,
+  );
+  const tractionScale =
+    aids.traction && maxDriveSlip > physicsTractionSlipStart
+      ? physicsClamp(
+          1 - (maxDriveSlip - physicsTractionSlipStart) * physicsTractionSlipFalloff,
+          0.15,
+          1,
+        )
+      : 1;
+  const slipSafetyScale = physicsClamp(
+    1 -
+      Math.max(0, Math.abs(sideSlipAngle) - 0.12) * 1.4 -
+      Math.max(0, Math.abs(driver.yawRate) - yawSafetyLimit * 0.7) * 0.15,
+    0.45,
+    1,
+  );
+  const deliveredTorque = engineTorque * tractionScale * slipSafetyScale;
+  const rawTargetYawRate = (driver.v * Math.tan(driver.steer * spec.steerAngle)) / wheelbase;
+  const targetYawRate = physicsClamp(
+    rawTargetYawRate,
+    -(grip * physicsGravity * 0.7) / Math.max(6, speed),
+    (grip * physicsGravity * 0.7) / Math.max(6, speed),
+  );
+  const yawError = targetYawRate - driver.yawRate;
+  const escAuthority = emergencyStability ? 1 : 1 - driver.drift * 0.4;
+  const escEnabled = aids.stability || emergencyStability;
+  const escMoment = escEnabled
+    ? physicsClamp(
+        yawError * inertia * (emergencyStability ? 2.2 : 1.65) * escAuthority,
+        -trackWidth * spec.brakeTorque * 2.4,
+        trackWidth * spec.brakeTorque * 2.4,
+      )
+    : 0;
+  const travelDirection = physicsSign(driver.v, direction || 1);
+  const escSide = physicsSign(escMoment * travelDirection);
+  const escTorquePerWheel =
+    escEnabled && Math.abs(escMoment) > 1
+      ? Math.min(
+          spec.brakeTorque * 0.72,
+          (Math.abs(escMoment) * wheelRadius) / Math.max(0.5, trackWidth),
+        )
+      : 0;
+  return {
+    direction,
+    deliveredTorque,
+    drivenCount,
+    escSide,
+    escTorquePerWheel,
+    escEnabled,
+  };
+}
+
+function physicsUpdateWheelForces(
+  ctx: PhysicsStepContext,
+  load: PhysicsLoadState,
+  drivetrain: PhysicsDrivetrainState,
+): PhysicsWheelSummary {
+  const { driver, spec, course, h, wheelbase, trackWidth, wheelRadius, axes, brake } = ctx;
+  const summary: PhysicsWheelSummary = {
+    sumLongitudinal: 0,
+    sumLateral: 0,
+    totalEngineForce: 0,
+    totalBrakeForce: 0,
+    maximumCombinedSlip: 0,
+    yawMoment: 0,
+  };
+  for (let index = 0; index < 4; index++) {
+    const wheel = physicsWheelAt(driver, index);
+    const front = index < 2;
+    const left = index === 0 || index === 2;
+    const forwardOffset = (front ? 1 : -1) * wheelbase * 0.5;
+    const lateralOffset = (left ? -1 : 1) * trackWidth * 0.5;
+    const wheelPosition = physicsWheelPosition(driver, forwardOffset, lateralOffset, axes);
+    const surface = course.surfaceAt(wheelPosition.s, wheelPosition.x);
+    const steer = front ? driver.steer * spec.steerAngle : 0;
+    const velocity = physicsWheelVelocity(driver, forwardOffset, lateralOffset, steer);
+    const driven = spec.drive === 'awd' || !front;
+    const driveTorque = driven
+      ? drivetrain.deliveredTorque / Math.max(1, drivetrain.drivenCount)
+      : 0;
+    const brakeBias = front ? 1.18 : 0.82;
+    const baseBrakeTorque =
+      spec.brakeTorque *
+      2 *
+      brake *
+      brakeBias *
+      (1 - physicsClamp(driver.damage.brakes, 0, 1) * 0.72);
+    const handbrakeTorque = !front ? spec.brakeTorque * 0.65 * driver.drift : 0;
+    const escTorque =
+      drivetrain.escEnabled && (left ? -1 : 1) === drivetrain.escSide
+        ? drivetrain.escTorquePerWheel
+        : 0;
+    const rollingDirection = physicsSign(velocity.longitudinal, drivetrain.direction || 1);
+    const loadRatio = wheel.normalLoad / Math.max(1, load.baseLoad);
+    const loadSensitivity = physicsClamp(Math.pow(Math.max(0.1, loadRatio), -0.12), 0.78, 1.22);
+    const damageGrip = 1 - physicsClamp(driver.damage.tires[index] ?? 0, 0, 1) * 0.58;
+    const driftGrip = !front ? 1 - driver.drift * 0.28 : 1;
+    const maxGripForce = Math.max(
+      0,
+      surface.friction *
+        spec.grip *
+        physicsTireCompoundGrip *
+        damageGrip *
+        driftGrip *
+        loadSensitivity *
+        wheel.normalLoad,
+    );
+
+    let absScale = 1;
+    const brakingSlip = wheel.slipRatio * physicsSign(driver.v, drivetrain.direction || 1);
+    if (ctx.aids.abs && brake > 0 && brakingSlip < -0.16) {
+      absScale = physicsClamp(1 - (-brakingSlip - 0.16) * 1.7, 0.12, 1);
+    }
+    const actualBrakeTorque = baseBrakeTorque * absScale + handbrakeTorque + escTorque;
+    const actualWheelDirection = physicsSign(
+      wheel.omega,
+      physicsSign(driveTorque, physicsSign(driver.v, drivetrain.direction || 1)),
+    );
+    const rollingForce =
+      -rollingDirection *
+      surface.rollingResistance *
+      wheel.normalLoad *
+      (Math.abs(velocity.longitudinal) > 0.6 ? 1 : 0);
+    const contact = physicsSolveWheelContact(
+      wheel.omega,
+      driveTorque,
+      actualBrakeTorque,
+      actualWheelDirection,
+      wheelRadius,
+      velocity.longitudinal,
+      rollingForce,
+      maxGripForce,
+      h,
+    );
+    const actualSlipAngle = Math.atan2(
+      velocity.lateral,
+      Math.max(Math.abs(velocity.longitudinal), 1.2),
+    );
+    const lateralStiffness =
+      maxGripForce * physicsLateralStiffnessFront * (front ? 1 : physicsLateralStiffnessRearScale);
+    const demandedLong = contact.demandedLong;
+    const demandedLateral = -actualSlipAngle * lateralStiffness;
+    const longRatio = maxGripForce > 1 ? demandedLong / maxGripForce : 0;
+    const lateralRatio = maxGripForce > 1 ? demandedLateral / maxGripForce : 0;
+    // Share the available grip between braking/drive and cornering demands.
+    const combined = Math.hypot(longRatio, lateralRatio);
+    const ellipseScale = combined > 1 ? 1 / combined : 1;
+    const forceLong = demandedLong * ellipseScale;
+    const forceLat = demandedLateral * ellipseScale;
+    const wheelForwardForce = forceLong * Math.cos(steer) - forceLat * Math.sin(steer);
+    const wheelLateralForce = forceLong * Math.sin(steer) + forceLat * Math.cos(steer);
+
+    wheel.slipRatio = contact.slipRatio;
+    wheel.slipAngle = actualSlipAngle;
+    wheel.forceLong = forceLong;
+    wheel.forceLat = forceLat;
+    wheel.omega =
+      contact.omega + ((demandedLong - forceLong) * wheelRadius * h) / physicsWheelInertia;
+    wheel.omega = physicsClamp(wheel.omega, -spec.redline / 20, spec.redline / 20);
+    wheel.rotation = physicsWrap(wheel.rotation + wheel.omega * h);
+
+    summary.maximumCombinedSlip = Math.max(summary.maximumCombinedSlip, combined);
+    summary.totalEngineForce += Math.abs(driveTorque / wheelRadius);
+    summary.totalBrakeForce += actualBrakeTorque / wheelRadius;
+    summary.sumLongitudinal += wheelForwardForce;
+    summary.sumLateral += wheelLateralForce;
+    summary.yawMoment += forwardOffset * wheelLateralForce - lateralOffset * wheelForwardForce;
+  }
+  return summary;
+}
+
+function physicsIntegrateBody(
+  ctx: PhysicsStepContext,
+  load: PhysicsLoadState,
+  wheels: PhysicsWheelSummary,
+  telemetry: PhysicsTelemetry,
+  stepCount: number,
+): void {
+  // Inertial acceleration drives weight transfer and roll/pitch; body-frame acceleration
+  // includes the rotating-frame terms used to integrate lateral and longitudinal speed.
+  const { driver, input, spec, h, mass, wheelbase, trackWidth, inertia, frame, brake, driftMode } =
+    ctx;
+  const aeroDrag =
+    0.5 * physicsAirDensity * Math.max(0, spec.dragArea) * driver.v * Math.abs(driver.v);
+  const lateralAeroDrag =
+    0.5 * physicsAirDensity * Math.max(0, spec.dragArea) * 0.16 * driver.lat * Math.abs(driver.lat);
+  const gravityLong =
+    -physicsGravity * (frame.f[1] * Math.cos(driver.yaw) + frame.side[1] * Math.sin(driver.yaw));
+  const gravityLat =
+    -physicsGravity * (-frame.f[1] * Math.sin(driver.yaw) + frame.side[1] * Math.cos(driver.yaw));
+  const longitudinalForce = wheels.sumLongitudinal - aeroDrag;
+  const lateralForce = wheels.sumLateral - lateralAeroDrag;
+  const accelerationLong = longitudinalForce / mass + gravityLong;
+  const accelerationLat = lateralForce / mass + gravityLat;
+  const bodyAccelerationLong = accelerationLong + driver.yawRate * driver.lat;
+  const bodyAccelerationLat = accelerationLat - driver.yawRate * driver.v;
+  const yawAcceleration = wheels.yawMoment / inertia;
+
+  driver.accelerationLong = physicsClamp(accelerationLong, -45, 35);
+  driver.accelerationLat = physicsClamp(accelerationLat, -42, 42);
+  driver.v = physicsClamp(
+    driver.v + physicsClamp(bodyAccelerationLong, -45, 35) * h,
+    -spec.v * 1.18,
+    spec.v * 1.18,
+  );
+  driver.lat = physicsClamp(
+    driver.lat + physicsClamp(bodyAccelerationLat, -42, 42) * h,
+    -spec.v * 0.48,
+    spec.v * 0.48,
+  );
+  const lateralSpeedLimit = Math.max(
+    1.2,
+    Math.abs(driver.v) * Math.tan(physicsMaxSideslip(driftMode)),
+  );
+  driver.lat = physicsClamp(driver.lat, -lateralSpeedLimit, lateralSpeedLimit);
+  // Keep a stationary car parked so gentle slopes do not creep it away from a stop.
+  if (
+    ctx.gas <= 0.02 &&
+    ctx.brake <= 0.02 &&
+    Math.abs(driver.v) < 0.5 &&
+    Math.abs(driver.lat) < 0.5
+  ) {
+    driver.v = 0;
+    driver.lat = 0;
+  }
+  driver.yawRate = physicsClamp(
+    driver.yawRate + yawAcceleration * h,
+    -ctx.yawSafetyLimit,
+    ctx.yawSafetyLimit,
+  );
+
+  const metric = Math.max(0.45, 1 + frame.bend * driver.x);
+  const rateS = (driver.v * Math.cos(driver.yaw) - driver.lat * Math.sin(driver.yaw)) / metric;
+  const rateX = driver.v * Math.sin(driver.yaw) + driver.lat * Math.cos(driver.yaw);
+  driver.s += rateS * h;
+  driver.x += rateX * h;
+  driver.yaw = physicsWrap(driver.yaw + (driver.yawRate - frame.bend * rateS) * h);
+
+  const downDemand = mass * load.normalGravity + load.downforce;
+  const heaveDampingForce = -mass * physicsHeaveDampingRate * driver.heaveVelocity;
+  const heaveAcceleration = (load.totalNormalLoad + heaveDampingForce - downDemand) / mass;
+  driver.heaveVelocity = physicsClamp(driver.heaveVelocity + heaveAcceleration * h, -3.4, 3.4);
+  driver.heave = physicsClamp(driver.heave + driver.heaveVelocity * h, -0.16, 0.18);
+  const rollTarget = physicsClamp(
+    Math.atan((driver.accelerationLat * spec.cgHeight) / (physicsGravity * trackWidth * 4.5)),
+    -0.06,
+    0.06,
+  );
+  const pitchTarget = physicsClamp(
+    Math.atan((driver.accelerationLong * spec.cgHeight) / (physicsGravity * wheelbase * 6)),
+    -0.04,
+    0.04,
+  );
+  driver.roll = physicsDamp(driver.roll, rollTarget, 7, h);
+  driver.pitch = physicsDamp(driver.pitch, pitchTarget, 6, h);
+  driver.braking = brake > 0.1 || input.drift;
+  driver.spin = physicsWheelAt(driver, 0).rotation;
+
+  telemetry.engineForce += wheels.totalEngineForce / stepCount;
+  telemetry.brakeForce += wheels.totalBrakeForce / stepCount;
+  telemetry.longitudinalForce +=
+    (wheels.sumLongitudinal - aeroDrag + mass * gravityLong) / stepCount;
+  telemetry.lateralForce += (wheels.sumLateral - lateralAeroDrag + mass * gravityLat) / stepCount;
+  telemetry.normalLoad += load.totalNormalLoad / stepCount;
+  telemetry.combinedSlip = Math.max(telemetry.combinedSlip, wheels.maximumCombinedSlip);
+}
+
 function stepVehiclePhysics(
   driver: Driver,
   input: InputState,
@@ -347,465 +946,20 @@ function stepVehiclePhysics(
   driver.previousX = driver.x;
   driver.previousYaw = driver.yaw;
   physicsEnsureState(driver, spec, course);
-  const stepCount = Math.max(1, Math.min(8, Math.ceil(dt / physicsFixedMaxStep))),
-    h = dt / stepCount;
+  const stepCount = Math.max(1, Math.min(8, Math.ceil(dt / physicsFixedMaxStep)));
+  const h = dt / stepCount;
 
-  for (let substep = 0; substep < stepCount; substep++) {
-    const mass = Math.max(1, spec.mass),
-      wheelbase = Math.max(0.5, spec.wheelbase),
-      trackWidth = Math.max(0.5, spec.track),
-      radius = Math.max(0.12, spec.wheelRadius),
-      inertia = Math.max(1, spec.yawInertia),
-      gas = physicsClamp(input.gas, 0, 1),
-      brake = physicsClamp(input.brake, 0, 1),
-      frame = course.frame(driver.s),
-      axes = physicsBodyAxes(driver.yaw),
-      steeringAssist = physicsClamp(aids.steeringAssist, 0, 1),
-      speed = Math.hypot(driver.v, driver.lat),
-      availableSteeringGrip =
-        course.surfaceAt(driver.s, driver.x).friction * spec.grip * physicsTireCompoundGrip,
-      driftEngaged =
-        input.drift && speed > 8 && (Math.abs(input.steer) > 0.06 || driver.drift > 0.27),
-      curveFrame = course.frame(
-        driver.s + physicsSign(driver.v, driver.gear) * Math.max(4, Math.abs(driver.v) * 0.22),
-      ),
-      curveSteer = Math.atan(curveFrame.bend * wheelbase) / Math.max(0.08, spec.steerAngle),
-      sideSlipAngle = Math.atan2(driver.lat, Math.max(6, Math.abs(driver.v))),
-      yawSafetyLimit = physicsClamp(
-        (availableSteeringGrip * physicsGravity * 1.4) / Math.max(6, speed),
-        0.48,
-        0.82,
-      ),
-      emergencyStability =
-        Math.abs(sideSlipAngle) > 0.22 || Math.abs(driver.yawRate) > yawSafetyLimit * 0.93,
-      safeSteerLimit = physicsClamp(
-        Math.atan(
-          (availableSteeringGrip * physicsGravity * 1.15 * wheelbase) / Math.max(36, speed * speed),
-        ) / Math.max(0.08, spec.steerAngle),
-        0.32,
-        1,
-      ),
-      counterSteerRecovery =
-        driver.yawRate * input.steer < 0 ||
-        driver.yaw * input.steer < 0 ||
-        sideSlipAngle * input.steer < 0,
-      steeringSafetyLimit = counterSteerRecovery ? Math.max(safeSteerLimit, 0.7) : safeSteerLimit,
-      driftSlipAuthority =
-        input.drift || driver.drift > 0.05
-          ? Math.max(driver.drift, physicsClamp((Math.abs(sideSlipAngle) - 0.08) / 0.2, 0, 0.5))
-          : 0,
-      driftSlipSteer = (sideSlipAngle / Math.max(0.08, spec.steerAngle)) * 0.7 * driftSlipAuthority,
-      edgeSteer =
-        aids.stability &&
-        !input.drift &&
-        Math.abs(driver.x) > 3.8 &&
-        (driver.x * (driver.v * Math.sin(driver.yaw) + driver.lat) > 0 ||
-          (Math.abs(driver.x) > 6.2 && driver.x * driver.yaw > 0.2))
-          ? -Math.sign(driver.x) *
-            physicsClamp(
-              (Math.abs(driver.x) - 3.8) * 0.4 +
-                Math.abs(driver.v * Math.sin(driver.yaw) + driver.lat) * 0.07 +
-                Math.max(0, driver.x * driver.yaw - 0.2) * 0.16,
-              0,
-              0.72,
-            )
-          : 0,
-      stabilitySteerLimit = emergencyStability ? 0.58 : edgeSteer === 0 ? 0.42 : 0.85,
-      stabilitySteer =
-        aids.stability || emergencyStability
-          ? physicsClamp(
-              (-driver.yawRate * wheelbase * 1.8) / Math.max(6, Math.abs(driver.v)) +
-                driftSlipSteer +
-                edgeSteer,
-              -stabilitySteerLimit,
-              stabilitySteerLimit,
-            )
-          : 0,
-      steerCommand =
-        physicsClamp(
-          physicsClamp(input.steer, -steeringSafetyLimit, steeringSafetyLimit) *
-            (1 - steeringAssist * 0.06) +
-            curveSteer * steeringAssist * 0.26 +
-            stabilitySteer,
-          -1,
-          1,
-        ) *
-        (1 - physicsClamp(driver.damage.steering, 0, 1) * 0.58),
-      steerRate = 9 + steeringAssist * 3;
-
-    driver.steer = physicsDamp(driver.steer, steerCommand, steerRate, h);
-    driver.drift = physicsDamp(driver.drift, driftEngaged ? 1 : 0, input.drift ? 5 : 2.8, h);
-    const downforce =
-        0.5 *
-        physicsAirDensity *
-        Math.max(0, spec.downforceArea) *
-        speed *
-        speed *
-        physicsClamp(aids.downforce, 0.5, 1.5),
-      normalGravity = physicsGravity * Math.max(0.1, frame.u[1]),
-      baseLoad = (mass * normalGravity + downforce) / 4,
-      springRates = driver.wheels.map((_wheel, index) =>
-        Math.max(
-          3000,
-          spec.springRate * (1 - physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1) * 0.58),
-        ),
-      ),
-      damperRates = driver.wheels.map((_wheel, index) =>
-        Math.max(
-          300,
-          spec.damperRate * (1 - physicsClamp(driver.damage.suspension[index] ?? 0, 0, 1) * 0.62),
-        ),
-      ),
-      longitudinalTransfer = (mass * driver.accelerationLong * spec.cgHeight) / wheelbase,
-      lateralTransfer = (mass * driver.accelerationLat * spec.cgHeight) / trackWidth;
-
-    let totalNormalLoad = 0;
-    for (let index = 0; index < 4; index++) {
-      const wheel = physicsWheelAt(driver, index),
-        front = index < 2,
-        left = index === 0 || index === 2,
-        forwardOffset = front ? wheelbase * 0.5 : -wheelbase * 0.5,
-        lateralOffset = left ? -trackWidth * 0.5 : trackWidth * 0.5,
-        position = physicsWheelPosition(driver, forwardOffset, lateralOffset, axes),
-        surface = course.surfaceAt(position.s, position.x),
-        springRate = springRates[index] ?? spec.springRate,
-        damperRate = damperRates[index] ?? spec.damperRate,
-        suspensionDamper = damperRate * 1.6,
-        staticCompression = baseLoad / Math.max(1000, springRate),
-        axleTransfer = (front ? -1 : 1) * longitudinalTransfer * 0.5,
-        sideTransfer = (left ? 1 : -1) * lateralTransfer * 0.5,
-        transferCompression = (axleTransfer + sideTransfer) / Math.max(1000, springRate),
-        heaveTarget = surface.height - driver.heave + transferCompression,
-        rawTravelTarget = staticCompression + heaveTarget,
-        travelTarget = surface.supported ? physicsClamp(rawTravelTarget, 0.015, 0.18) : 0,
-        wheelMass = mass * 0.25,
-        springAcceleration =
-          (springRate * (travelTarget - wheel.suspension) -
-            suspensionDamper * wheel.suspensionVelocity) /
-          Math.max(20, wheelMass);
-      wheel.surface = surface.kind;
-      let bumpLoad = 0;
-      wheel.suspensionVelocity += springAcceleration * h;
-      wheel.suspension += wheel.suspensionVelocity * h;
-      if (wheel.suspension < 0) {
-        wheel.suspension = 0;
-        wheel.suspensionVelocity = Math.max(0, wheel.suspensionVelocity);
-      } else if (wheel.suspension > 0.18) {
-        bumpLoad = (wheel.suspension - 0.18) * springRate * 3.8;
-        wheel.suspension = 0.18;
-        wheel.suspensionVelocity = Math.min(0, wheel.suspensionVelocity);
-      }
-
-      const springLoad = springRate * wheel.suspension,
-        damperLoad = physicsClamp(
-          suspensionDamper * wheel.suspensionVelocity,
-          -springLoad * 0.25,
-          springLoad * 0.75,
-        ),
-        maxLoad = Math.max(1, baseLoad * 2.8),
-        normalLoad = surface.supported
-          ? physicsClamp(springLoad + damperLoad + bumpLoad, 0, maxLoad)
-          : 0;
-      wheel.normalLoad = normalLoad;
-      wheel.contact = surface.supported && normalLoad > 1;
-      totalNormalLoad += wheel.normalLoad;
-    }
-
-    const axleWheelIndices = spec.drive === 'awd' ? [0, 1, 2, 3] : [2, 3],
-      drivenCount = axleWheelIndices.length,
-      drivenOmega =
-        axleWheelIndices.reduce(
-          (sum, index) => sum + Math.abs(driver.wheels[index]?.omega ?? 0),
-          0,
-        ) / Math.max(1, drivenCount),
-      gear = Math.trunc(driver.gear),
-      gearIndex = Math.max(0, Math.min(spec.gearRatios.length - 1, Math.abs(gear) - 1)),
-      gearRatio = gear === 0 ? 0 : (spec.gearRatios[gearIndex] ?? spec.gearRatios[0] ?? 1),
-      coupledRpm = drivenOmega * gearRatio * Math.max(0.1, spec.finalDrive) * (60 / physicsPi2),
-      freeRpm = spec.idleRpm + gas * (spec.redline - spec.idleRpm) * 0.31,
-      rpmTarget = driver.shifting > 0 ? freeRpm : Math.max(spec.idleRpm, coupledRpm),
-      corneringLoad =
-        (speed * speed * Math.abs(Math.tan(driver.steer * spec.steerAngle))) /
-        Math.max(1, availableSteeringGrip * physicsGravity * wheelbase),
-      boostStabilityScale = physicsClamp(
-        1 -
-          Math.max(0, corneringLoad - 0.35) * 0.2 -
-          Math.max(0, Math.abs(sideSlipAngle) - 0.06) * 1.6 -
-          Math.max(0, Math.abs(driver.yawRate) - yawSafetyLimit * 0.55) * 0.24,
-        0,
-        1,
-      ),
-      boostRequested =
-        (input.boost && driver.charge > 0.002 && Math.abs(driver.v) > 5) || driver.burst > 0,
-      boostActive = boostRequested && boostStabilityScale > 0.08,
-      engineRpmTarget = physicsClamp(rpmTarget, spec.idleRpm, spec.redline * 1.08);
-
-    driver.engineRpm = physicsDamp(driver.engineRpm, engineRpmTarget, 12, h);
-    driver.rpm = physicsClamp(driver.engineRpm / Math.max(1, spec.redline), 0, 1.12);
-    driver.boosting = boostActive;
-    if (input.boost && boostActive && driver.burst <= 0) {
-      driver.charge = physicsClamp(driver.charge - h * 0.258, 0, 1);
-    }
-
-    const torqueMultiplier =
-        physicsTorqueCurve(driver.engineRpm, spec) *
-        (boostActive ? 1 + 0.45 * boostStabilityScale : 1) *
-        (1 - physicsClamp(driver.damage.engine, 0, 1) * 0.62) *
-        physicsClamp((spec.redline * 1.04 - coupledRpm) / (spec.redline * 0.08), 0, 1) *
-        (driver.shifting > 0 ? 0 : 1),
-      direction = gear < 0 ? -1 : gear > 0 ? 1 : 0,
-      engineTorque =
-        spec.peakTorque *
-        gas *
-        gearRatio *
-        spec.finalDrive *
-        0.9 *
-        physicsEngineTorqueCalibration *
-        (direction < 0 ? physicsReverseTorqueMultiplier : 1) *
-        torqueMultiplier *
-        direction,
-      maxDriveSlip = axleWheelIndices.reduce(
-        (maxSlip, index) => Math.max(maxSlip, physicsWheelAt(driver, index).slipRatio * direction),
-        0,
-      ),
-      tractionScale =
-        aids.traction && maxDriveSlip > physicsTractionSlipStart
-          ? physicsClamp(
-              1 - (maxDriveSlip - physicsTractionSlipStart) * physicsTractionSlipFalloff,
-              0.15,
-              1,
-            )
-          : 1,
-      slipSafetyScale = physicsClamp(
-        1 -
-          Math.max(0, Math.abs(sideSlipAngle) - 0.12) * 1.4 -
-          Math.max(0, Math.abs(driver.yawRate) - yawSafetyLimit * 0.7) * 0.15,
-        0.45,
-        1,
-      ),
-      deliveredTorque = engineTorque * tractionScale * slipSafetyScale,
-      rawTargetYawRate = (driver.v * Math.tan(driver.steer * spec.steerAngle)) / wheelbase,
-      targetYawRate = physicsClamp(
-        rawTargetYawRate,
-        -(availableSteeringGrip * physicsGravity * 0.65) / Math.max(6, speed),
-        (availableSteeringGrip * physicsGravity * 0.65) / Math.max(6, speed),
-      ),
-      yawError = targetYawRate - driver.yawRate,
-      escAuthority = emergencyStability ? 1 : 1 - driver.drift * 0.4,
-      escMoment =
-        aids.stability || emergencyStability
-          ? physicsClamp(
-              yawError * inertia * (emergencyStability ? 2.2 : 1.65) * escAuthority,
-              -trackWidth * spec.brakeTorque * 2.4,
-              trackWidth * spec.brakeTorque * 2.4,
-            )
-          : 0,
-      travelDirection = physicsSign(driver.v, direction || 1),
-      escSide = physicsSign(escMoment * travelDirection),
-      escTorquePerWheel =
-        (aids.stability || emergencyStability) && Math.abs(escMoment) > 1
-          ? Math.min(
-              spec.brakeTorque * 0.72,
-              (Math.abs(escMoment) * radius) / Math.max(0.5, trackWidth),
-            )
-          : 0;
-
-    let sumLongitudinal = 0,
-      sumLateral = 0,
-      totalEngineForce = 0,
-      totalBrakeForce = 0,
-      maximumCombinedSlip = 0,
-      yawMoment = 0;
-    for (let index = 0; index < 4; index++) {
-      const wheel = physicsWheelAt(driver, index),
-        front = index < 2,
-        left = index === 0 || index === 2,
-        forwardOffset = front ? wheelbase * 0.5 : -wheelbase * 0.5,
-        lateralOffset = left ? -trackWidth * 0.5 : trackWidth * 0.5,
-        wheelPosition = physicsWheelPosition(driver, forwardOffset, lateralOffset, axes),
-        surface = course.surfaceAt(wheelPosition.s, wheelPosition.x),
-        steer = front ? driver.steer * spec.steerAngle : 0,
-        velocity = physicsWheelVelocity(driver, forwardOffset, lateralOffset, steer, axes),
-        driven = spec.drive === 'awd' || !front,
-        driveTorque = driven ? deliveredTorque / Math.max(1, drivenCount) : 0,
-        brakeBias = front ? 1.18 : 0.82,
-        baseBrakeTorque =
-          spec.brakeTorque *
-          2 *
-          brake *
-          brakeBias *
-          (1 - physicsClamp(driver.damage.brakes, 0, 1) * 0.72),
-        handbrakeTorque = !front ? spec.brakeTorque * 0.65 * driver.drift : 0,
-        escTorque = aids.stability && (left ? -1 : 1) === escSide ? escTorquePerWheel : 0,
-        rollingDirection = physicsSign(velocity.longitudinal, direction || 1),
-        loadRatio = wheel.normalLoad / Math.max(1, baseLoad),
-        loadSensitivity = physicsClamp(Math.pow(Math.max(0.1, loadRatio), -0.12), 0.78, 1.22),
-        damageGrip = 1 - physicsClamp(driver.damage.tires[index] ?? 0, 0, 1) * 0.58,
-        driftGrip = !front ? 1 - driver.drift * 0.28 : 1,
-        maxLongForce = Math.max(
-          0,
-          surface.friction *
-            spec.grip *
-            physicsTireCompoundGrip *
-            damageGrip *
-            driftGrip *
-            loadSensitivity *
-            wheel.normalLoad,
-        ),
-        maxLateralForce = Math.max(
-          0,
-          surface.friction *
-            spec.grip *
-            physicsTireCompoundGrip *
-            damageGrip *
-            driftGrip *
-            loadSensitivity *
-            wheel.normalLoad,
-        );
-
-      let absScale = 1;
-      const brakingSlip = wheel.slipRatio * physicsSign(driver.v, direction || 1);
-      if (aids.abs && brake > 0 && brakingSlip < -0.16) {
-        absScale = physicsClamp(1 - (-brakingSlip - 0.16) * 1.7, 0.12, 1);
-      }
-      const actualBrakeTorque = baseBrakeTorque * absScale + handbrakeTorque + escTorque,
-        actualWheelDirection = physicsSign(
-          wheel.omega,
-          physicsSign(driveTorque, physicsSign(driver.v, direction || 1)),
-        ),
-        rollingForce =
-          -rollingDirection *
-          surface.rollingResistance *
-          wheel.normalLoad *
-          (Math.abs(velocity.longitudinal) > 0.6 ? 1 : 0),
-        contact = physicsSolveWheelContact(
-          wheel.omega,
-          driveTorque,
-          actualBrakeTorque,
-          actualWheelDirection,
-          radius,
-          velocity.longitudinal,
-          rollingForce,
-          maxLongForce,
-          h,
-        ),
-        actualSlipAngle = Math.atan2(
-          velocity.lateral,
-          Math.max(Math.abs(velocity.longitudinal), 1.2),
-        ),
-        lateralStiffness = maxLateralForce * 4.1 * (front ? 1 : 0.92),
-        demandedLong = contact.demandedLong,
-        demandedLateral = -actualSlipAngle * lateralStiffness,
-        longRatio = maxLongForce > 1 ? demandedLong / maxLongForce : 0,
-        lateralRatio = maxLateralForce > 1 ? demandedLateral / maxLateralForce : 0,
-        combined = Math.hypot(longRatio, lateralRatio),
-        ellipseScale = combined > 1 ? 1 / combined : 1,
-        forceLong = demandedLong * ellipseScale,
-        forceLat = demandedLateral * ellipseScale,
-        wheelForwardForce = forceLong * Math.cos(steer) - forceLat * Math.sin(steer),
-        wheelLateralForce = forceLong * Math.sin(steer) + forceLat * Math.cos(steer);
-
-      wheel.slipRatio = contact.slipRatio;
-      wheel.slipAngle = actualSlipAngle;
-      wheel.forceLong = forceLong;
-      wheel.forceLat = forceLat;
-      wheel.omega = contact.omega + ((demandedLong - forceLong) * radius * h) / physicsWheelInertia;
-      wheel.omega = physicsClamp(wheel.omega, -spec.redline / 20, spec.redline / 20);
-      wheel.rotation = physicsWrap(wheel.rotation + wheel.omega * h);
-
-      const slipDemand = Math.hypot(
-        maxLongForce > 1 ? demandedLong / maxLongForce : 0,
-        maxLateralForce > 1 ? demandedLateral / maxLateralForce : 0,
-      );
-      maximumCombinedSlip = Math.max(maximumCombinedSlip, slipDemand);
-      totalEngineForce += Math.abs(driveTorque / radius);
-      totalBrakeForce += actualBrakeTorque / radius;
-      sumLongitudinal += wheelForwardForce;
-      sumLateral += wheelLateralForce;
-      yawMoment += forwardOffset * wheelLateralForce - lateralOffset * wheelForwardForce;
-    }
-
-    const aeroDrag =
-        0.5 * physicsAirDensity * Math.max(0, spec.dragArea) * driver.v * Math.abs(driver.v),
-      lateralAeroDrag =
-        0.5 *
-        physicsAirDensity *
-        Math.max(0, spec.dragArea) *
-        0.16 *
-        driver.lat *
-        Math.abs(driver.lat),
-      gravityLong =
-        -physicsGravity *
-        (frame.f[1] * Math.cos(driver.yaw) + frame.side[1] * Math.sin(driver.yaw)),
-      gravityLat =
-        -physicsGravity *
-        (-frame.f[1] * Math.sin(driver.yaw) + frame.side[1] * Math.cos(driver.yaw)),
-      longitudinalForce = sumLongitudinal - aeroDrag,
-      lateralForce = sumLateral - lateralAeroDrag,
-      accelerationLong = longitudinalForce / mass + gravityLong,
-      accelerationLat = lateralForce / mass + gravityLat,
-      bodyAccelerationLong = accelerationLong + driver.yawRate * driver.lat,
-      bodyAccelerationLat = accelerationLat - driver.yawRate * driver.v,
-      yawAcceleration = yawMoment / inertia;
-
-    driver.accelerationLong = physicsClamp(accelerationLong, -45, 35);
-    driver.accelerationLat = physicsClamp(accelerationLat, -42, 42);
-    driver.v = physicsClamp(
-      driver.v + physicsClamp(bodyAccelerationLong, -45, 35) * h,
-      -spec.v * 1.18,
-      spec.v * 1.18,
-    );
-    driver.lat = physicsClamp(
-      driver.lat + physicsClamp(bodyAccelerationLat, -42, 42) * h,
-      -spec.v * 0.48,
-      spec.v * 0.48,
-    );
-    const lateralSpeedLimit = Math.max(1.6, Math.abs(driver.v) * Math.tan(0.24));
-    driver.lat = physicsClamp(driver.lat, -lateralSpeedLimit, lateralSpeedLimit);
-    driver.yawRate = physicsClamp(
-      driver.yawRate + yawAcceleration * h,
-      -yawSafetyLimit,
-      yawSafetyLimit,
-    );
-
-    const metric = Math.max(0.45, 1 + frame.bend * driver.x),
-      rateS = (driver.v * Math.cos(driver.yaw) - driver.lat * Math.sin(driver.yaw)) / metric,
-      rateX = driver.v * Math.sin(driver.yaw) + driver.lat * Math.cos(driver.yaw);
-    driver.s += rateS * h;
-    driver.x += rateX * h;
-    driver.yaw = physicsWrap(driver.yaw + (driver.yawRate - frame.bend * rateS) * h);
-
-    const downDemand = mass * normalGravity + downforce,
-      heaveDampingForce = -mass * physicsHeaveDampingRate * driver.heaveVelocity,
-      heaveAcceleration = (totalNormalLoad + heaveDampingForce - downDemand) / mass;
-    driver.heaveVelocity = physicsClamp(driver.heaveVelocity + heaveAcceleration * h, -3.4, 3.4);
-    driver.heave = physicsClamp(driver.heave + driver.heaveVelocity * h, -0.16, 0.18);
-    const rollTarget = physicsClamp(
-        Math.atan((driver.accelerationLat * spec.cgHeight) / (physicsGravity * trackWidth * 0.42)),
-        -0.18,
-        0.18,
-      ),
-      pitchTarget = physicsClamp(
-        Math.atan((driver.accelerationLong * spec.cgHeight) / (physicsGravity * wheelbase * 4)),
-        -0.055,
-        0.055,
-      );
-    driver.roll = physicsDamp(driver.roll, rollTarget, 7, h);
-    driver.pitch = physicsDamp(driver.pitch, pitchTarget, 5, h);
-    driver.braking = brake > 0.1 || input.drift;
-    driver.spin = physicsWheelAt(driver, 0).rotation;
-
-    telemetry.engineForce += totalEngineForce / stepCount;
-    telemetry.brakeForce += totalBrakeForce / stepCount;
-    telemetry.longitudinalForce += (sumLongitudinal - aeroDrag + mass * gravityLong) / stepCount;
-    telemetry.lateralForce += (sumLateral - lateralAeroDrag + mass * gravityLat) / stepCount;
-    telemetry.normalLoad += totalNormalLoad / stepCount;
-    telemetry.combinedSlip = Math.max(telemetry.combinedSlip, maximumCombinedSlip);
+  for (let step = 0; step < stepCount; step++) {
+    const ctx = physicsCreateStepContext(driver, input, spec, course, aids, h);
+    physicsUpdateSteering(ctx);
+    const load = physicsUpdateSuspension(ctx);
+    const drivetrain = physicsUpdateDrivetrain(ctx);
+    const wheels = physicsUpdateWheelForces(ctx, load, drivetrain);
+    physicsIntegrateBody(ctx, load, wheels, telemetry, stepCount);
   }
 
   return telemetry;
 }
-
 function physicsObb(driver: Driver, spec: CarPreset): PhysicsObb {
   const axes = physicsBodyAxes(driver.yaw),
     halfLength = Math.max(0.5, spec.bodyLength * 0.5),
@@ -1018,58 +1172,81 @@ function solveVehicleContacts(
   return events;
 }
 
-function solveTrackBarriers(drivers: Driver[], _course: Road, _dt: number): CollisionEvent[] {
-  const events: CollisionEvent[] = [],
-    barrier = trackProfile.barrier;
-  for (const driver of drivers) {
-    const spec = physicsSpec(driver),
-      shape = physicsObb(driver, spec);
-    for (const side of [-1, 1]) {
-      const outward = { s: 0, x: side },
-        farthest = physicsSupport(shape.corners, outward, true),
-        penetration = side * farthest.x - barrier;
-      if (penetration <= 0) continue;
-      const point = { s: farthest.s, x: side * barrier },
-        velocity = physicsVelocityAt(driver, point),
-        closingSpeed = Math.max(0, physicsDot(velocity, outward)),
-        inverseNormal = physicsInverseMassAt(driver, point, outward),
-        restitution = closingSpeed > 3 ? 0.08 : 0,
-        normalImpulse =
-          closingSpeed > 0.025 && inverseNormal > 1e-9
-            ? ((1 + restitution) * closingSpeed) / inverseNormal
-            : 0;
-      let tangentImpulse = 0;
-      if (normalImpulse > 0) {
-        physicsApplyImpulse(driver, physicsScale(outward, -normalImpulse), point);
-        const tangent = { s: 1, x: 0 },
-          tangentVelocity = physicsDot(physicsVelocityAt(driver, point), tangent),
-          inverseTangent = physicsInverseMassAt(driver, point, tangent);
-        if (inverseTangent > 1e-9) {
-          tangentImpulse = physicsClamp(
-            -tangentVelocity / inverseTangent,
-            -0.48 * normalImpulse,
-            0.48 * normalImpulse,
-          );
-          physicsApplyImpulse(driver, physicsScale(tangent, tangentImpulse), point);
-        }
-      }
+// Straighten a scraping car along the barrier and preserve its along-wall velocity.
+function physicsAlignWithBarrier(driver: Driver): void {
+  const oldYaw = driver.yaw;
+  const cosOld = Math.cos(oldYaw);
+  const sinOld = Math.sin(oldYaw);
+  const alongRoad = driver.v * cosOld - driver.lat * sinOld;
+  const acrossRoad = driver.v * sinOld + driver.lat * cosOld;
+  const alignedYaw = physicsWrap(cosOld >= 0 ? 0 : Math.PI);
+  const cosAligned = Math.cos(alignedYaw);
+  const sinAligned = Math.sin(alignedYaw);
+  driver.yaw = alignedYaw;
+  driver.v = alongRoad * cosAligned + acrossRoad * sinAligned;
+  driver.lat = -alongRoad * sinAligned + acrossRoad * cosAligned;
+}
 
-      const correction = Math.max(0, penetration - 0.012);
-      if (correction > 0) driver.x -= side * correction;
-      if (closingSpeed > 0.05 && normalImpulse > 0) {
-        const energy = (0.5 * closingSpeed * closingSpeed) / Math.max(1e-8, inverseNormal);
-        events.push({
+function physicsResolveBarrierSide(
+  driver: Driver,
+  spec: CarPreset,
+  side: number,
+  corner: PhysicsPoint,
+): { contacted: boolean; event: CollisionEvent | null } {
+  const barrier = trackProfile.barrier;
+  const outward = { s: 0, x: side };
+  const penetration = side * corner.x - barrier;
+  if (penetration <= 0) return { contacted: false, event: null };
+
+  const contactPoint = { s: corner.s, x: side * barrier };
+  const center = { s: driver.s, x: driver.x };
+  const closingSpeed = Math.max(0, physicsDot(physicsVelocityAt(driver, center), outward));
+  const inverseNormal = physicsInverseMassAt(driver, center, outward);
+  const restitution = closingSpeed > 2.5 ? 0.12 : 0;
+  const normalImpulse =
+    closingSpeed > 0.025 && inverseNormal > 1e-9
+      ? ((1 + restitution) * closingSpeed) / inverseNormal
+      : 0;
+
+  if (normalImpulse > 0) {
+    physicsApplyImpulse(driver, physicsScale(outward, -normalImpulse), center);
+  }
+  const correction = Math.max(0, penetration - 0.012);
+  if (correction > 0) driver.x -= side * correction;
+
+  const event =
+    closingSpeed > 0.05 && normalImpulse > 0
+      ? {
           a: driver,
           b: null,
-          kind: 'barrier',
-          impulse: Math.hypot(normalImpulse, tangentImpulse),
-          energy,
+          kind: 'barrier' as const,
+          impulse: normalImpulse,
+          energy: (0.5 * closingSpeed * closingSpeed) / Math.max(1e-8, inverseNormal),
           closingSpeed,
-          contactX: point.x,
-          contactS: point.s,
-          regionA: physicsContactRegion(driver, point, spec),
-        });
-      }
+          contactX: contactPoint.x,
+          contactS: contactPoint.s,
+          regionA: physicsContactRegion(driver, contactPoint, spec),
+        }
+      : null;
+  return { contacted: true, event };
+}
+
+function solveTrackBarriers(drivers: Driver[], _course: Road, dt: number): CollisionEvent[] {
+  const events: CollisionEvent[] = [];
+  for (const driver of drivers) {
+    const spec = physicsSpec(driver);
+    const shape = physicsObb(driver, spec);
+    let touchingBarrier = false;
+    for (const side of [-1, 1]) {
+      const outward = { s: 0, x: side };
+      const corner = physicsSupport(shape.corners, outward, true);
+      const response = physicsResolveBarrierSide(driver, spec, side, corner);
+      if (response.event) events.push(response.event);
+      touchingBarrier = touchingBarrier || response.contacted;
+    }
+    if (touchingBarrier) {
+      physicsAlignWithBarrier(driver);
+      if (Number.isFinite(dt) && dt > 0) driver.yawRate = physicsDamp(driver.yawRate, 0, 8, dt);
     }
   }
   return events;
