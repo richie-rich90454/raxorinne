@@ -216,6 +216,9 @@ class Race {
       abs: cfg.abs,
       traction: cfg.traction,
       stability: cfg.stability,
+      highSpeedSteer: cfg.highSpeedSteer,
+      cornerBrake: cfg.cornerBrake,
+      wallAssist: cfg.wallAssist,
       steeringAssist: cfg.assist / 100,
       sensitivity: cfg.sensitivity,
       downforce: 0.65 + cfg.grip * 0.007,
@@ -652,7 +655,7 @@ class Race {
       barriers = solveTrackBarriers([p, ...this.traffic], road, dt);
     this.handleContacts([...contacts, ...barriers]);
     for (const driver of [p, ...this.traffic]) {
-      physicsConstrainDrivingState(driver, itemAt(cars, driver.car), road);
+      physicsConstrainDrivingState(driver, itemAt(cars, driver.car), road, this.aids());
     }
     const g = this.lastGate + 1,
       at = road.gateAt(g);
