@@ -74,6 +74,9 @@ interface PhysicsAids {
   abs: boolean;
   traction: boolean;
   stability: boolean;
+  highSpeedSteer: boolean;
+  cornerBrake: boolean;
+  wallAssist: boolean;
   steeringAssist: number;
   sensitivity: number;
   downforce: number;
@@ -137,6 +140,9 @@ interface GameConfig {
   abs: boolean;
   traction: boolean;
   stability: boolean;
+  highSpeedSteer: boolean;
+  cornerBrake: boolean;
+  wallAssist: boolean;
   damage: number;
   sensitivity: number;
   deadzone: number;
