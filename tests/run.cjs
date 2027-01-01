@@ -575,6 +575,61 @@ function tests() {
     assert.ok(p.roll === 0 && p.pitch === 0 && p.heave === 0);
     assert.ok(p.wheels.every((wheel) => wheel.contact && wheel.normalLoad > 0));
   });
+  check('Hard driving keeps body roll and pitch subtle and bounded', () => {
+    for (let car = 0; car < cars.length; car++) {
+      const g = setup({ mode: 1, car, length: 0 }),
+        p = g.player;
+      let maxRoll = 0,
+        maxPitch = 0;
+      p.s = 100;
+      p.x = 0;
+      setSpeed(p, 30);
+      for (let i = 0; i < 4 / dt; i++) {
+        const phase = Math.floor((i * dt) / 0.35) % 4;
+        g.tick(dt, {
+          ...base,
+          gas: phase === 2 ? 0 : 1,
+          brake: phase === 2 ? 1 : 0,
+          steer: phase % 2 === 0 ? 1 : -1,
+          drift: phase === 3,
+        });
+        assert.ok(Number.isFinite(p.roll + p.pitch + p.yaw + p.lat));
+        maxRoll = Math.max(maxRoll, Math.abs(p.roll));
+        maxPitch = Math.max(maxPitch, Math.abs(p.pitch));
+      }
+      assert.ok(
+        maxRoll <= 0.0601 && maxPitch <= 0.0401,
+        JSON.stringify({ car, maxRoll, maxPitch }),
+      );
+    }
+  });
+  check('Barrier scrape keeps speed and aligns the car without spinning', () => {
+    const g = setup({ mode: 1, length: 0 }),
+      p = g.player,
+      spec = itemAt(cars, p.car),
+      startS = 140;
+    p.s = startS;
+    p.x = 7.0;
+    p.yaw = 0.6;
+    p.yawRate = 0;
+    p.v = 30;
+    for (const wheel of p.wheels) wheel.omega = 30 / spec.wheelRadius;
+    const events = solveTrackBarriers([p], road, dt);
+    assert.equal(events.length, 1);
+    assert.ok(Math.abs(p.x) <= 7.0, JSON.stringify({ x: p.x }));
+    assert.ok(Math.abs(p.yaw) < 1e-6, JSON.stringify({ yaw: p.yaw }));
+    assert.ok(
+      Math.hypot(p.v, p.lat) > 24.5 && Math.abs(p.yawRate) < 0.1,
+      JSON.stringify({ v: p.v, lat: p.lat, yawRate: p.yawRate }),
+    );
+    for (let i = 0; i < 1.2 / dt; i++) {
+      g.tick(dt, base);
+      assert.ok(Number.isFinite(p.x + p.s + p.v + p.lat + p.yaw + p.yawRate));
+      assert.ok(Math.abs(p.yawRate) <= 0.82);
+      assert.ok(p.v > 10, JSON.stringify({ tick: i, s: p.s, x: p.x, v: p.v, yaw: p.yaw }));
+    }
+    assert.ok(p.s > startS + 20, JSON.stringify({ startS, s: p.s, v: p.v }));
+  });
   check('Acceleration, automatic shifts, brake and steering', () => {
     let g = setup({ mode: 1 });
     advance(g, 4);
