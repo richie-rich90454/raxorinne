@@ -239,6 +239,9 @@ const defaults: GameConfig = {
   abs: true,
   traction: true,
   stability: true,
+  highSpeedSteer: true,
+  cornerBrake: true,
+  wallAssist: true,
   damage: 35,
   sensitivity: 50,
   deadzone: 12,
@@ -387,6 +390,9 @@ function isGameConfigPatch(value: unknown): value is Partial<GameConfig> {
       case 'abs':
       case 'traction':
       case 'stability':
+      case 'highSpeedSteer':
+      case 'cornerBrake':
+      case 'wallAssist':
       case 'sound':
       case 'rain':
       case 'auto':
