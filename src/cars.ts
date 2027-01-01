@@ -472,59 +472,79 @@ function pose(obj: Driver): { p: Vec3; r: Vec3; u: Vec3; f: Vec3; fr: TrackFrame
     fr,
   };
 }
+function carVisualId(obj: Driver, index: number, mine: boolean): number {
+  const requested = obj.car;
+  if (Number.isInteger(requested) && requested >= 0 && requested < cars.length) return requested;
+  return mine ? cfg.car : index % 3;
+}
+
+function drawCarWheel(
+  obj: Driver,
+  wheelMesh: Mesh,
+  spec: CarPreset,
+  wheelIndex: number,
+  wheelScale: number,
+): void {
+  const yaw = obj.yaw || 0;
+  const front = wheelIndex < 2;
+  const left = wheelIndex % 2 === 0;
+  const side = left ? -1 : 1;
+  const wheel = obj.wheels?.[wheelIndex];
+  const spinAngle = wheel && Number.isFinite(wheel.rotation) ? wheel.rotation : obj.spin || 0;
+  const steerAngle = front ? clamp((obj.steer || 0) * spec.steerAngle, -0.58, 0.58) : 0;
+  const axle = spec.wheelbase * 0.5;
+  const forwardOffset = front ? axle : -axle;
+  const lateralOffset = side * spec.track * 0.5;
+  const wheelS = obj.s + forwardOffset * cos(yaw) - lateralOffset * sin(yaw);
+  const wheelX = obj.x + forwardOffset * sin(yaw) + lateralOffset * cos(yaw);
+  const wheelFrame = road.frame(wheelS);
+  const surface = road.surfaceAt(wheelS, wheelX);
+  // Static suspension compression is chassis state; keep the tire planted on the terrain.
+  const surfaceHeight = Number.isFinite(surface.height) ? surface.height : 0;
+  const position = wheelFrame.at(wheelX, surfaceHeight + spec.wheelRadius);
+  const heading = norm(add(mul(wheelFrame.f, cos(yaw)), mul(wheelFrame.side, sin(yaw))));
+  const rightAxis = norm(cross(wheelFrame.u, heading));
+  const upAxis = cross(heading, rightAxis);
+  const steerRight = add(mul(rightAxis, cos(steerAngle)), mul(heading, -sin(steerAngle)));
+  const steerForward = add(mul(heading, cos(steerAngle)), mul(rightAxis, sin(steerAngle)));
+  const wheelUp = add(mul(upAxis, cos(spinAngle)), mul(steerForward, sin(spinAngle)));
+  const wheelForward = add(mul(steerForward, cos(spinAngle)), mul(upAxis, -sin(spinAngle)));
+  render.draw(
+    wheelMesh,
+    basis(position, mul(steerRight, side), mul(wheelUp, wheelScale), mul(wheelForward, wheelScale)),
+    false,
+  );
+}
+
 function showCar(obj: Driver, index = -1, ghost = false): void {
-  const { p, r, u, f, fr } = pose(obj),
-    mine = index === -1,
-    requestedId = obj.car,
-    id =
-      Number.isInteger(requestedId) && requestedId >= 0 && requestedId < cars.length
-        ? requestedId
-        : mine
-          ? cfg.car
-          : index % 3,
-    spec = carAt(cars, id),
-    axle = spec.wheelbase * 0.5,
-    wheelScale = spec.wheelRadius / 0.385,
-    bodyMesh = mine ? carAt(playerCars, id) : carAt(opponents[index] ?? carAt(opponents, 0), id);
+  const { p, r, u, f, fr } = pose(obj);
+  const mine = index === -1;
+  const id = carVisualId(obj, index, mine);
+  const spec = carAt(cars, id);
+  const wheelScale = spec.wheelRadius / 0.385;
+  const bodyMesh = mine
+    ? carAt(playerCars, id)
+    : carAt(opponents[index] ?? carAt(opponents, 0), id);
   const shadow = basis(fr.at(obj.x), r, u, f);
-  const roll = Number.isFinite(obj.roll) ? obj.roll : 0,
-    bounce = Number.isFinite(obj.pitch) ? obj.pitch : 0;
-  const R = add(r, mul(u, roll)),
-    F = add(f, mul(u, bounce)),
-    U = norm(cross(F, R));
-  const model = basis(p, R, U, F);
+  const roll = Number.isFinite(obj.roll) ? obj.roll : 0;
+  const pitch = Number.isFinite(obj.pitch) ? obj.pitch : 0;
+  const right = add(r, mul(u, roll));
+  const forward = add(f, mul(u, pitch));
+  const up = norm(cross(forward, right));
+  const model = basis(p, right, up, forward);
+
   if (!ghost) render.draw(shadowMesh, shadow, false, 0.74);
   render.draw(bodyMesh, model, !ghost, ghost ? 0.31 : 1);
   if (ghost) return;
+
   drawCosmeticDamage(obj, id, model);
-  const b = basis(add(p, mul(F, -carLength(id))), R, U, F);
-  if (obj.braking) render.draw(brakeMesh, b, false);
-  if (obj.gear < 0) render.draw(reverseMesh, b, false);
-  if (obj.boosting) render.draw(flameMesh, b, false);
+  const rear = basis(add(p, mul(forward, -carLength(id))), right, up, forward);
+  if (obj.braking) render.draw(brakeMesh, rear, false);
+  if (obj.gear < 0) render.draw(reverseMesh, rear, false);
+  if (obj.boosting) render.draw(flameMesh, rear, false);
+
+  const wheelMesh = carAt(mine ? wheels : lowWheels, id);
   for (const wheelIndex of [0, 1, 2, 3] as const) {
-    const front = wheelIndex < 2,
-      left = wheelIndex % 2 === 0,
-      side = left ? -1 : 1,
-      state = obj.wheels?.[wheelIndex],
-      rawTravel = state?.suspension ?? 0,
-      travel = Number.isFinite(rawTravel) ? clamp(rawTravel, -0.18, 0.18) : 0,
-      rawRotation = state?.rotation,
-      angle = Number.isFinite(rawRotation) ? rawRotation : obj.spin || 0,
-      steer = front
-        ? clamp((obj.steer || 0) * spec.steerAngle - (obj.yaw || 0) * 0.6, -0.58, 0.58)
-        : 0,
-      X = add(mul(R, cos(steer)), mul(F, -sin(steer))),
-      Z = add(mul(F, cos(steer)), mul(R, sin(steer))),
-      P = add(
-        add(p, mul(R, side * spec.track * 0.5)),
-        add(mul(F, front ? axle : -axle), mul(U, spec.wheelRadius + travel)),
-      ),
-      wheelUp = add(mul(U, cos(angle)), mul(Z, sin(angle))),
-      wheelForward = add(mul(Z, cos(angle)), mul(U, -sin(angle)));
-    render.draw(
-      carAt(mine ? wheels : lowWheels, id),
-      basis(P, mul(X, side), mul(wheelUp, wheelScale), mul(wheelForward, wheelScale)),
-      false,
-    );
+    drawCarWheel(obj, wheelMesh, spec, wheelIndex, wheelScale);
   }
 }
