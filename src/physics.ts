@@ -87,6 +87,7 @@ interface PhysicsDrivetrainState {
   escSide: number;
   escTorquePerWheel: number;
   escEnabled: boolean;
+  targetYawRate: number;
 }
 
 interface PhysicsWheelSummary {
@@ -143,7 +144,12 @@ function physicsMaxSideslip(driftMode: boolean): number {
   return driftMode ? physicsDriftSideslipLimit : physicsSideslipLimit;
 }
 
-function physicsConstrainDrivingState(driver: Driver, spec: CarPreset, course: Road): void {
+function physicsConstrainDrivingState(
+  driver: Driver,
+  spec: CarPreset,
+  course: Road,
+  aids: PhysicsAids,
+): void {
   const speed = Math.hypot(driver.v, driver.lat),
     grip = course.surfaceAt(driver.s, driver.x).friction * spec.grip * physicsTireCompoundGrip,
     lateralSpeedLimit = Math.max(
@@ -151,7 +157,7 @@ function physicsConstrainDrivingState(driver: Driver, spec: CarPreset, course: R
       Math.abs(driver.v) * Math.tan(physicsMaxSideslip(driver.drift > 0.25)),
     ),
     yawRateLimit = physicsClamp(
-      (grip * physicsGravity) / Math.max(6, speed),
+      (grip * physicsGravity * (aids.highSpeedSteer ? 1.5 : 1)) / Math.max(6, speed),
       physicsMinYawRate,
       physicsMaxYawRate,
     );
@@ -407,8 +413,15 @@ function physicsCreateStepContext(
   const sideSlipAngle = Math.atan2(driver.lat, Math.max(6, Math.abs(driver.v)));
   const driftMode = input.drift || driver.drift > 0.05;
   const gripYawLimit = (grip * physicsGravity) / Math.max(6, speed);
-  const yawSafetyLimit = physicsClamp(gripYawLimit * 1.1, physicsMinYawRate, physicsMaxYawRate);
-  const targetYawLimit = Math.min(yawSafetyLimit * 0.95, gripYawLimit * 0.95);
+  const yawSafetyLimit = physicsClamp(
+    gripYawLimit * (aids.highSpeedSteer ? 1.5 : 1.1),
+    physicsMinYawRate,
+    physicsMaxYawRate,
+  );
+  const targetYawLimit = Math.min(
+    yawSafetyLimit * 0.95,
+    gripYawLimit * (aids.highSpeedSteer ? 1.35 : 0.95),
+  );
   const emergencyStability =
     Math.abs(sideSlipAngle) > (driftMode ? physicsDriftStabilitySideslip : physicsSideslipLimit) ||
     Math.abs(driver.yawRate) > yawSafetyLimit * 0.97;
@@ -438,6 +451,46 @@ function physicsCreateStepContext(
   };
 }
 
+function physicsWallAssistSteer(ctx: PhysicsStepContext, steeringAssist: number): number {
+  if (!ctx.aids.wallAssist || ctx.input.drift) return 0;
+  const side = physicsSign(ctx.driver.x, 0);
+  if (side === 0) return 0;
+  const distance = Math.abs(ctx.driver.x) - 6.2;
+  if (distance <= 0) return 0;
+  const worldLateral =
+    ctx.driver.v * Math.sin(ctx.driver.yaw) + ctx.driver.lat * Math.cos(ctx.driver.yaw);
+  const outward = side * worldLateral;
+  const headingOut = side * Math.sin(ctx.driver.yaw);
+  if (outward <= 0.15 && headingOut <= 0.08) return 0;
+  const strength = physicsClamp(
+    distance * 0.28 + Math.max(0, outward) * 0.11 + Math.max(0, headingOut) * 0.35,
+    0,
+    0.7,
+  );
+  return -side * strength * (0.6 + 0.4 * steeringAssist);
+}
+
+function physicsApplyCornerBrake(ctx: PhysicsStepContext): void {
+  if (!ctx.aids.cornerBrake || ctx.input.drift) return;
+  const speed = Math.abs(ctx.driver.v);
+  if (speed < 8) return;
+  const steering = Math.max(Math.abs(ctx.input.steer), Math.abs(ctx.driver.steer));
+  if (steering <= 0.04) return;
+  const direction = physicsSign(ctx.driver.v, ctx.driver.gear || 1);
+  const nearLookahead = Math.max(18, speed * 0.8);
+  const farLookahead = Math.max(36, speed * 1.6);
+  const near = ctx.course.frame(ctx.driver.s + direction * nearLookahead);
+  const far = ctx.course.frame(ctx.driver.s + direction * farLookahead);
+  const bend = Math.max(Math.abs(ctx.frame.bend), Math.abs(near.bend), Math.abs(far.bend) * 0.9);
+  if (bend < 0.0008) return;
+  const gripFactor = ctx.aids.highSpeedSteer ? 1.05 : 0.78;
+  const safeSpeed = Math.sqrt((ctx.grip * physicsGravity * gripFactor) / bend);
+  if (speed <= safeSpeed * 1.02) return;
+  const excess = physicsClamp((speed - safeSpeed * 1.02) / Math.max(2.5, safeSpeed * 0.12), 0, 1);
+  ctx.brake = Math.max(ctx.brake, physicsClamp(excess * 2, 0, 1));
+  ctx.gas = Math.min(ctx.gas, physicsClamp(1 - excess * 2, 0, 1));
+}
+
 function physicsUpdateSteering(ctx: PhysicsStepContext): void {
   const {
     driver,
@@ -462,8 +515,9 @@ function physicsUpdateSteering(ctx: PhysicsStepContext): void {
     Math.atan(course.frame(driver.s + curveLookahead).bend * wheelbase) /
     Math.max(0.08, spec.steerAngle);
   // Give the tires enough lock to reach the grip-limited yaw target at every speed.
+  const steerLockFactor = aids.highSpeedSteer ? 1.5 : 1.15;
   const safeSteerLimit = physicsClamp(
-    Math.atan((grip * physicsGravity * 1.15 * wheelbase) / Math.max(36, speed * speed)) /
+    Math.atan((grip * physicsGravity * steerLockFactor * wheelbase) / Math.max(36, speed * speed)) /
       Math.max(0.08, spec.steerAngle),
     0.03,
     1,
@@ -493,8 +547,13 @@ function physicsUpdateSteering(ctx: PhysicsStepContext): void {
   const curveAssist =
     physicsClamp(curveSteer * steeringAssist * 0.5, -curveAssistLimit, curveAssistLimit) *
     (1 - Math.abs(input.steer));
+  const wallAssist = physicsWallAssistSteer(ctx, steeringAssist);
   const steerCommand =
-    physicsClamp(steerInput * (1 - steeringAssist * 0.06) + curveAssist + stabilitySteer, -1, 1) *
+    physicsClamp(
+      steerInput * (1 - steeringAssist * 0.06) + curveAssist + stabilitySteer + wallAssist,
+      -1,
+      1,
+    ) *
     (1 - physicsClamp(driver.damage.steering, 0, 1) * 0.58);
   const steerRate = 8 + physicsClamp(aids.sensitivity, 0, 100) * 0.12;
   driver.steer = physicsDamp(driver.steer, steerCommand, steerRate, h);
@@ -700,6 +759,7 @@ function physicsUpdateDrivetrain(ctx: PhysicsStepContext): PhysicsDrivetrainStat
     escSide,
     escTorquePerWheel,
     escEnabled,
+    targetYawRate,
   };
 }
 
@@ -825,6 +885,7 @@ function physicsUpdateWheelForces(
 function physicsIntegrateBody(
   ctx: PhysicsStepContext,
   load: PhysicsLoadState,
+  drivetrain: PhysicsDrivetrainState,
   wheels: PhysicsWheelSummary,
   telemetry: PhysicsTelemetry,
   stepCount: number,
@@ -844,10 +905,28 @@ function physicsIntegrateBody(
   const longitudinalForce = wheels.sumLongitudinal - aeroDrag;
   const lateralForce = wheels.sumLateral - lateralAeroDrag;
   const accelerationLong = longitudinalForce / mass + gravityLong;
-  const accelerationLat = lateralForce / mass + gravityLat;
+  let accelerationLat = lateralForce / mass + gravityLat;
+  let yawAcceleration = wheels.yawMoment / inertia;
+  if (ctx.aids.highSpeedSteer && Math.abs(driver.v) > 4) {
+    const steering = physicsClamp(Math.max(Math.abs(input.steer), Math.abs(driver.steer)), 0, 1);
+    if (steering > 0.02) {
+      const targetYawRate = drivetrain.targetYawRate;
+      const desiredLatAccel = targetYawRate * driver.v;
+      const maxAssistAccel = ctx.grip * physicsGravity * 0.55;
+      accelerationLat += physicsClamp(
+        (desiredLatAccel - accelerationLat) * 0.85 * steering,
+        -maxAssistAccel * steering,
+        maxAssistAccel * steering,
+      );
+      yawAcceleration += physicsClamp(
+        (targetYawRate - driver.yawRate) * 4 * steering,
+        -2.5 * steering,
+        2.5 * steering,
+      );
+    }
+  }
   const bodyAccelerationLong = accelerationLong + driver.yawRate * driver.lat;
   const bodyAccelerationLat = accelerationLat - driver.yawRate * driver.v;
-  const yawAcceleration = wheels.yawMoment / inertia;
 
   driver.accelerationLong = physicsClamp(accelerationLong, -45, 35);
   driver.accelerationLat = physicsClamp(accelerationLat, -42, 42);
@@ -946,10 +1025,11 @@ function stepVehiclePhysics(
   for (let step = 0; step < stepCount; step++) {
     const ctx = physicsCreateStepContext(driver, input, spec, course, aids, h);
     physicsUpdateSteering(ctx);
+    physicsApplyCornerBrake(ctx);
     const load = physicsUpdateSuspension(ctx);
     const drivetrain = physicsUpdateDrivetrain(ctx);
     const wheels = physicsUpdateWheelForces(ctx, load, drivetrain);
-    physicsIntegrateBody(ctx, load, wheels, telemetry, stepCount);
+    physicsIntegrateBody(ctx, load, drivetrain, wheels, telemetry, stepCount);
   }
 
   return telemetry;
