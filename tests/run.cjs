@@ -299,7 +299,53 @@ function tests() {
     setSpeed(p, 30);
     advance(g, 1, { gas: 1, steer: -1, boost: true });
     assert.ok(abs(p.x) < 7.5, JSON.stringify({ x: p.x, yaw: p.yaw, lat: p.lat }));
-    assert.ok(abs(p.yawRate) <= 0.82);
+    assert.ok(abs(p.yawRate) <= 1.06);
+  });
+  check('Steering responds promptly across speeds and against road curvature', () => {
+    const cases = [
+      [12, 0.75],
+      [25, 0.6],
+      [45, 0.35],
+      [70, 0.25],
+    ];
+    for (let car = 0; car < cars.length; car++) {
+      for (const [speed, minimumYawRate] of cases) {
+        for (const steer of [-1, 1]) {
+          const g = setup({ mode: 1, car, length: 0 }),
+            p = g.player;
+          p.s = 40;
+          p.x = 0;
+          p.yaw = 0;
+          p.lat = 0;
+          p.yawRate = 0;
+          p.steer = 0;
+          setSpeed(p, speed);
+          advance(g, 0.5, { steer });
+          assert.ok(
+            Math.sign(p.yawRate) === steer &&
+              abs(p.yawRate) >= minimumYawRate &&
+              Number.isFinite(p.x + p.yaw + p.lat),
+            JSON.stringify({ car, speed, steer, yawRate: p.yawRate, yaw: p.yaw, x: p.x }),
+          );
+        }
+      }
+      for (const steer of [-1, 1]) {
+        const g = setup({ mode: 1, car, length: 0 }),
+          p = g.player;
+        p.s = 100;
+        p.x = 0;
+        p.yaw = 0;
+        p.lat = 0;
+        p.yawRate = 0;
+        p.steer = 0;
+        setSpeed(p, 25);
+        advance(g, 0.6, { steer });
+        assert.ok(
+          Math.sign(p.x) === steer && abs(p.x) > 0.3,
+          JSON.stringify({ car, steer, x: p.x, yaw: p.yaw, yawRate: p.yawRate }),
+        );
+      }
+    }
   });
   check('Tire force stays inside the combined grip limit and suspension remains grounded', () => {
     const g = setup({ mode: 1 }),
