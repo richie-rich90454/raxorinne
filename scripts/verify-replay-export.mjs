@@ -76,6 +76,9 @@ try {
     abs: page.locator('[data-toggle="abs"]'),
     traction: page.locator('[data-toggle="traction"]'),
     stability: page.locator('[data-toggle="stability"]'),
+    highSpeedSteer: page.locator('[data-toggle="highSpeedSteer"]'),
+    cornerBrake: page.locator('[data-toggle="cornerBrake"]'),
+    wallAssist: page.locator('[data-toggle="wallAssist"]'),
   };
   for (const [name, button] of Object.entries(assists)) {
     await button.waitFor();
@@ -108,11 +111,37 @@ try {
     'false',
   );
   await page.locator('[data-toggle="stability"]').click();
+  for (const name of ['highSpeedSteer', 'cornerBrake', 'wallAssist']) {
+    const button = page.locator(`[data-toggle="${name}"]`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'false', `${name} can be disabled`);
+    const stored = await page.evaluate((key) => {
+      const settings = JSON.parse(localStorage.getItem('raxorinne.1.settings') || '{}');
+      return settings[key];
+    }, name);
+    assert.equal(stored, false, `${name} persists when disabled`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true', `${name} can be re-enabled`);
+  }
   const storedAssists = await page.evaluate(() => {
     const settings = JSON.parse(localStorage.getItem('raxorinne.1.settings') || '{}');
-    return { abs: settings.abs, traction: settings.traction, stability: settings.stability };
+    return {
+      abs: settings.abs,
+      traction: settings.traction,
+      stability: settings.stability,
+      highSpeedSteer: settings.highSpeedSteer,
+      cornerBrake: settings.cornerBrake,
+      wallAssist: settings.wallAssist,
+    };
   });
-  assert.deepEqual(storedAssists, { abs: true, traction: true, stability: true });
+  assert.deepEqual(storedAssists, {
+    abs: true,
+    traction: true,
+    stability: true,
+    highSpeedSteer: true,
+    cornerBrake: true,
+    wallAssist: true,
+  });
 
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Change event' }).click();
@@ -210,7 +239,8 @@ try {
   await context.close();
   report = {
     offline: true,
-    controls: 'ABS, traction control, and stability control toggle independently and persist',
+    controls:
+      'ABS, traction control, stability control, and steering assists toggle independently and persist',
     defaultSeed: 'raxorinne',
     randomizedSeed,
     replayDurationSeconds: beforeExport.replay.duration,
