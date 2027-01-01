@@ -1,6 +1,6 @@
 # Collision model
 
-Vehicles use oriented rectangular chassis shapes built from each car's body length and width. A sweep along track distance rejects distant pairs before a separating-axis test checks the remaining pairs. The contact point, normal, penetration, relative velocity, mass, and yaw inertia feed an impulse response. A friction impulse limits sliding, and a bounded positional correction reduces overlap. Track barriers use a separate plane contact with tangential friction.
+Vehicles use oriented rectangular chassis shapes built from each car's body length and width. A sweep along track distance rejects distant pairs before a separating-axis test checks the remaining pairs. The contact point, normal, penetration, relative velocity, mass, and yaw inertia feed an impulse response. A friction impulse limits sliding, and a bounded positional correction reduces overlap. Track barriers use a separate plane contact: their normal impulse acts at the chassis centre to cancel outward velocity and preserve along-wall speed, while scraping aligns the car parallel to the barrier instead of spinning it or dead-stopping it.
 
 Vehicle and barrier collision events carry impact speed, impulse, energy, and the affected body region. `Race.handleContacts` uses these events for cooldown, impact feedback, and damage. Opponent and player bodies go through the same solver.
 
