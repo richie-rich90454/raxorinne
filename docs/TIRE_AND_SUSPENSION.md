@@ -1,6 +1,6 @@
 # Tires and suspension
 
-Every wheel has its own angular speed, slip ratio, slip angle, force, surface, normal load, contact flag, suspension travel, and suspension velocity. The renderer uses that state for wheel spin, steering, and visible suspension movement.
+Every wheel has its own angular speed, slip ratio, slip angle, force, surface, normal load, contact flag, suspension travel, and suspension velocity. The renderer uses that state for wheel spin, steering, and surface placement; suspension travel feeds physics load transfer and body heave rather than moving the wheel mesh.
 
 The tires use a slip-based response capped by a friction ellipse. Available force depends on surface friction, per-wheel normal load, load sensitivity, tire damage, and rear grip reduction while drifting. Braking and cornering therefore draw from the same traction budget. ABS reduces excessive braking slip, traction control limits driven-wheel slip, and stability control adds bounded steering and brake corrections.
 
